@@ -1,0 +1,61 @@
+name: Find Print-Ready Photos for Article
+
+on:
+  workflow_dispatch:
+    inputs:
+      article_title:
+        description: 'Название статьи (например: 19 Кислева или Ребе Рашаб)'
+        required: true
+        type: string
+      article_source:
+        description: 'Ссылка на Google Док / PDF на Диске ИЛИ текст / краткий сюжет статьи'
+        required: true
+        type: string
+      rubric:
+        description: 'Рубрика'
+        required: false
+        type: choice
+        default: 'Авто'
+        options:
+          - 'Авто'
+          - 'Даты этого месяца'
+          - 'Суть Томима'
+          - 'Нигун месяца'
+          - 'Статьи от учеников ешивы'
+      photo_count:
+        description: 'Сколько фото отобрать'
+        required: false
+        type: choice
+        default: '4'
+        options:
+          - '3'
+          - '4'
+          - '5'
+
+jobs:
+  find-photos:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install --quiet requests
+
+      - name: Find and send print-ready photos to Telegram
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+          PHOTO_BANK_CSV_URL: ${{ secrets.PHOTO_BANK_CSV_URL }}
+          ARTICLE_TITLE: ${{ github.event.inputs.article_title }}
+          ARTICLE_SOURCE: ${{ github.event.inputs.article_source }}
+          ARTICLE_RUBRIC: ${{ github.event.inputs.rubric }}
+          PHOTO_COUNT: ${{ github.event.inputs.photo_count }}
+        run: python3 scripts/find_article_photos.py
