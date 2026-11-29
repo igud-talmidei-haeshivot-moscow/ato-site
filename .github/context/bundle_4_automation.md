@@ -1,5 +1,5 @@
 # КОНТЕКСТ 4 • БОТ, ПРОМПТЫ И GITHUB ACTIONS (АТО • תשפ״ז)
-_Автоматически собрано из ветки `main`: 2026-11-29 10:38 UTC_
+_Автоматически собрано из ветки `main`: 2026-11-29 10:39 UTC_
 
 ---
 
@@ -1489,14 +1489,16 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Install dependencies
-        run: pip install --quiet requests
+     - name: Install dependencies
+        run: pip install --quiet requests pymupdf pillow
 
       - name: Generate and send Telegram drafts
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
           TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+          PHOTO_BANK_CSV_URL: ${{ secrets.PHOTO_BANK_CSV_URL }}
           ARTICLE_QUERY: ${{ github.event.inputs.article_query }}
           POST_MODE: ${{ github.event.inputs.post_mode }}
           FORCE_RESEND: ${{ github.event.inputs.force_resend }}
