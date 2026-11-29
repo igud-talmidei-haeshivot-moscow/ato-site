@@ -72,8 +72,9 @@ jobs:
                   "files": [
                       ("prompts/tg_draft_prompt.txt", "text"),
                       ("prompts/tg_article_prompt.txt", "text"),
-                     ("scripts/generate_tg_drafts.py", "python"),
+                    ("scripts/generate_tg_drafts.py", "python"),
                 ("scripts/find_article_photos.py", "python"),
+                ("scripts/draft_photo_helper.py", "python"),
                 (".github/workflows/tg-drafts.yml", "yaml"),
                 (".github/workflows/find-photos.yml", "yaml"),
                       (".github/workflows/sync-audio.yml", "yaml"),
