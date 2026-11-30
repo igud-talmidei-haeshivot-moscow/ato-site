@@ -1,5 +1,5 @@
 # КОНТЕКСТ 4 • БОТ, ПРОМПТЫ И GITHUB ACTIONS (АТО • תשפ״ז)
-_Автоматически собрано из ветки `main`: 2026-11-30 06:14 UTC_
+_Автоматически собрано из ветки `main`: 2026-11-30 07:54 UTC_
 
 ---
 
@@ -652,6 +652,7 @@ if __name__ == "__main__":
 
 ```python
 import base64
+import concurrent.futures
 import csv
 import html
 import io
@@ -660,13 +661,12 @@ import os
 import re
 import sys
 import time
-from urllib.parse import urlparse
 
 import requests
 
 # ================= КОНФИГУРАЦИЯ =================
 USER_AGENT = (
-    "ATO-PhotoFinder/1.0 "
+    "ATO-PhotoFinder/1.1 "
     "(https://igud-talmidei-haeshivot-moscow.github.io/ato-site/; contact: @ATO_Moscow)"
 )
 
@@ -675,7 +675,7 @@ GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "").strip()
 TG_BOT_TOKEN = os.environ.get("TG_BOT_TOKEN", "").strip()
 TG_CHAT_ID = os.environ.get("TG_CHAT_ID", "").strip()
 
-# Опциональные расширения (работает и без них)
+# Опциональные расширения
 PEXELS_API_KEY = os.environ.get("PEXELS_API_KEY", "").strip()
 PHOTO_BANK_CSV_URL = os.environ.get("PHOTO_BANK_CSV_URL", "").strip()
 
@@ -683,6 +683,8 @@ ARTICLE_TITLE = os.environ.get("ARTICLE_TITLE", "").strip()
 ARTICLE_SOURCE = os.environ.get("ARTICLE_SOURCE", "").strip()
 ARTICLE_RUBRIC = os.environ.get("ARTICLE_RUBRIC", "").strip()
 PHOTO_COUNT = max(1, min(6, int(os.environ.get("PHOTO_COUNT", "4") or "4")))
+
+_PHOTO_BANK_CACHE: list[dict] | None = None
 
 
 # ================= ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ =================
@@ -692,8 +694,17 @@ def strip_html(raw: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+def normalize_ru(text: str) -> str:
+    clean = (text or "").lower().replace("ё", "е")
+    clean = re.sub(r"[^a-zа-я0-9]+", " ", clean)
+    return re.sub(r"\s+", " ", clean).strip()
+
+
 def extract_drive_file_id(url: str) -> str:
-    match = re.search(r"(?:drive\.google\.com/file/d/|[?&]id=)([a-zA-Z0-9_-]+)", url or "")
+    match = re.search(
+        r"(?:drive\.google\.com/file/d/|lh3\.googleusercontent\.com/d/|[?&]id=)([a-zA-Z0-9_-]+)",
+        url or "",
+    )
     return match.group(1) if match else ""
 
 
@@ -763,6 +774,72 @@ def load_article_input(source_input: str) -> tuple[str, bytes | None, str]:
         return text[:25000], None, "Текстовый файл с Google Диска"
 
     return raw[:25000], None, "Текст из поля запуска"
+
+
+# ================= ЗАГРУЗКА СВОЕЙ МЕДИАТЕКИ (PHOTO_BANK CSV) =================
+def load_photo_bank_rows(force_reload: bool = False) -> list[dict]:
+    global _PHOTO_BANK_CACHE
+    if _PHOTO_BANK_CACHE is not None and not force_reload:
+        return _PHOTO_BANK_CACHE
+
+    if not PHOTO_BANK_CSV_URL:
+        _PHOTO_BANK_CACHE = []
+        return []
+
+    rows_parsed: list[dict] = []
+    try:
+        resp = requests.get(PHOTO_BANK_CSV_URL, headers={"User-Agent": USER_AGENT}, timeout=20)
+        resp.raise_for_status()
+        raw_rows = list(csv.reader(io.StringIO(resp.content.decode("utf-8-sig", errors="replace"))))
+        for idx, row in enumerate(raw_rows[1:], 1):
+            if len(row) < 3:
+                continue
+            name = (row[0] or "").strip()
+            folder_tags = (row[1] or "").strip()
+            url = (row[2] or "").strip()
+            notes = (row[3] or "").strip() if len(row) > 3 else ""
+            drive_page = (row[4] or "").strip() if len(row) > 4 else url
+            if not url:
+                continue
+
+            drive_id = extract_drive_file_id(url) or extract_drive_file_id(drive_page)
+            if drive_id:
+                thumb_url = f"https://lh3.googleusercontent.com/d/{drive_id}=w800"
+                full_url = f"https://lh3.googleusercontent.com/d/{drive_id}=s0"
+                page_url = drive_page or f"https://drive.google.com/file/d/{drive_id}/view"
+            else:
+                thumb_url = url
+                full_url = url
+                page_url = drive_page or url
+
+            rows_parsed.append(
+                {
+                    "row_id": idx,
+                    "name": name or f"Фото #{idx}",
+                    "folder": folder_tags,
+                    "notes": notes,
+                    "thumb_url": thumb_url,
+                    "full_url": full_url,
+                    "page_url": page_url,
+                    "haystack": normalize_ru(f"{name} {folder_tags} {notes}"),
+                }
+            )
+        print(f"Загружено фото из Медиатеки АТО (Photo_Bank): {len(rows_parsed)}")
+    except Exception as exc:
+        print(f"Предупреждение при загрузке Photo_Bank: {exc}")
+
+    _PHOTO_BANK_CACHE = rows_parsed
+    return rows_parsed
+
+
+def format_bank_catalog_for_prompt(bank_rows: list[dict], max_items: int = 120) -> str:
+    if not bank_rows:
+        return ""
+    lines = []
+    for item in bank_rows[:max_items]:
+        note_part = f" | Теги: {item['notes']}" if item["notes"] else ""
+        lines.append(f"[#{item['row_id']}] Папка: {item['folder']} | Файл: {item['name']}{note_part}")
+    return "\n".join(lines)
 
 
 # ================= GEMINI API (ДИНАМИЧЕСКИЙ ВЫБОР МОДЕЛИ) =================
@@ -877,8 +954,19 @@ def plan_visuals_with_gemini(
     text_content: str,
     pdf_bytes: bytes | None,
     photo_count: int,
+    bank_rows: list[dict] | None = None,
 ) -> dict:
     slot_count = 2 if photo_count <= 3 else 3
+    catalog_text = format_bank_catalog_for_prompt(bank_rows or [])
+    bank_section = ""
+    if catalog_text:
+        bank_section = f"""
+
+ДОСТУПНАЯ СОБСТВЕННАЯ МЕДИАТЕКА ЖУРНАЛА АТО (высший приоритет!):
+Ниже список реальных файлов на Google Диске редакции. Если для слота подходят папки/фото из Медиатеки (например, «Фото Ребе», «Фото Ребе Раяца», «Разные фото» и т.д.) — ОБЯЗАТЕЛЬНО укажи до 3 подходящих номеров в `bank_row_ids` (числами без #) и русские ключевые слова в `bank_keywords`.
+{catalog_text}
+"""
+
     prompt = f"""Ты — арт-директор и бильд-редактор хасидского журнала учеников ешивы «Кунтрес Тмимим» (сообщество АТО • Томхей Тмимим Москва, Хабад).
 
 Проанализируй статью и составь точный план подбора фотографий для вёрстки на A4, чтобы материал не выглядел «сухо».
@@ -886,14 +974,14 @@ def plan_visuals_with_gemini(
 ДАННЫЕ СТАТЬИ:
 - Название: {title or "(определи из текста)"}
 - Рубрика: {rubric or "Авто"}
-
+{bank_section}
 ПРАВИЛА СОСТАВЛЕНИЯ ЗАПРОСОВ:
-1. Пиши поисковые запросы СТРОГО НА АНГЛИЙСКОМ ЯЗЫКЕ (2–5 слов, максимально конкретные предметы, места или исторические имена).
-2. Для исторических личностей Хабада, дат, мест, синагог, свитков и старых книг давай точные запросы в `wikimedia_queries` (пример: "Rabbi Sholom DovBer Schneersohn", "770 Eastern Parkway Brooklyn", "Torah scroll parchment", "Lubavitch synagogue historical", "old Hebrew book pages").
-3. Для атмосферных и предметных кадров давай конкретные визуальные образы в `stock_queries` — НИКАКОЙ абстракции вроде "spirituality" или "soul". Используй живые предметы и сцены: "open antique book warm light", "shabbat candles glowing dark", "vintage leather books library", "old pocket watch wooden desk", "dramatic rain clouds sea", "menorah hanukkah flames".
-4. Избегай тем, которые приведут к чужой религиозной символике (кресты, церкви, иконы, буддизм, рождественские ёлки) или неуместным стоковым портретам.
-5. Если статья чисто философская/абстрактная и реальных исторических кадров к ней почти нет, укажи `article_type: "abstract"` и всё равно подбери сильные предметные/атмосферные образы + в `abstract_note` подскажи, какую книжную гравюру стоит сгенерировать при желании.
-6. Подготовь ровно {slot_count} визуальных слота в тексте (например: открывающее фото в начало, середина к конкретному эпизоду, финальный акцент).
+1. Пиши внешние поисковые запросы (`wikimedia_queries`, `stock_queries`) СТРОГО НА АНГЛИЙСКОМ ЯЗЫКЕ (2–5 слов, максимально конкретные предметы, места или исторические имена).
+2. Для исторических личностей Хабада, дат, мест, синагог, свитков и старых книг давай точные запросы в `wikimedia_queries`.
+3. Для атмосферных и предметных кадров давай конкретные визуальные образы в `stock_queries` — НИКАКОЙ абстракции вроде "spirituality" или "soul".
+4. В `bank_keywords` пиши короткие ключевые слова НА РУССКОМ (например: "Ребе", "Раяц", "770", "развороты", "книги", "свечи"), а в `bank_row_ids` — номера подходящих файлов из каталога Медиатеки выше (если есть подходящие).
+5. Избегай тем, которые приведут к чужой религиозной символике или неуместным стоковым портретам.
+6. Подготовь ровно {slot_count} визуальных слота в тексте.
 
 Верни строго JSON такого формата:
 {{
@@ -905,9 +993,10 @@ def plan_visuals_with_gemini(
       "id": 1,
       "placement_ru": "Куда лучше поставить в вёрстке (коротко, 4–10 слов)",
       "caption_ru": "Готовая журнальная подпись под фото на русском (без кавычек вокруг)",
+      "bank_row_ids": [1, 2],
+      "bank_keywords": ["Ребе", "развороты"],
       "wikimedia_queries": ["exact english query 1", "exact english query 2"],
-      "stock_queries": ["atmospheric english query 1", "atmospheric english query 2"],
-      "bank_keywords": ["ключевое слово 1", "ключевое слово 2"]
+      "stock_queries": ["atmospheric english query 1", "atmospheric english query 2"]
     }}
   ]
 }}"""
@@ -925,50 +1014,80 @@ def plan_visuals_with_gemini(
     elif text_content:
         parts.append({"text": f"\n\nТЕКСТ / ОПИСАНИЕ СТАТЬИ:\n{text_content}"})
 
-    return call_gemini(parts, temperature=0.35, timeout=180)
+    return call_gemini(parts, temperature=0.3, timeout=180)
 
 
 # ================= ШАГ 2: ПОИСК КАНДИДАТОВ ПО ИСТОЧНИКАМ =================
-def search_photo_bank(keywords: list[str], slot_id: int) -> list[dict]:
-    """Опциональный поиск по вашей будущей вкладке Photo_Bank в Google Таблице."""
-    if not PHOTO_BANK_CSV_URL or not keywords:
+def _bank_item_to_candidate(item: dict, slot_id: int, priority: int) -> dict:
+    folder_label = f" ({item['folder']})" if item.get("folder") else ""
+    return {
+        "source": f"Медиатека АТО{folder_label}",
+        "is_own_bank": True,
+        "slot_id": slot_id,
+        "title": item["name"],
+        "thumb_url": item["thumb_url"],
+        "full_url": item["full_url"],
+        "page_url": item["page_url"],
+        "width": 0,
+        "height": 0,
+        "license": "Собственная Медиатека АТО",
+        "priority": priority,
+    }
+
+
+def search_photo_bank(
+    keywords: list[str],
+    slot_id: int,
+    bank_rows: list[dict] | None = None,
+    selected_row_ids: list[int] | None = None,
+) -> list[dict]:
+    """Поиск по вашей Медиатеке АТО (лист Photo_Bank): сначала точные ID от Gemini, затем по корням слов."""
+    rows = bank_rows if bank_rows is not None else load_photo_bank_rows()
+    if not rows:
         return []
-    results: list[dict] = []
-    try:
-        resp = requests.get(PHOTO_BANK_CSV_URL, timeout=20)
-        resp.raise_for_status()
-        rows = list(csv.reader(io.StringIO(resp.content.decode("utf-8-sig", errors="replace"))))
-        kw_lower = [k.lower().strip() for k in keywords if k.strip()]
-        for row in rows[1:]:
-            if len(row) < 3:
+
+    by_id = {r["row_id"]: r for r in rows}
+    picked: list[dict] = []
+    used_ids: set[int] = set()
+
+    # 1. Прямой выбор Gemini из каталога Медиатеки
+    for raw_id in selected_row_ids or []:
+        try:
+            r_id = int(raw_id)
+        except (TypeError, ValueError):
+            continue
+        if r_id in by_id and r_id not in used_ids:
+            used_ids.add(r_id)
+            picked.append(_bank_item_to_candidate(by_id[r_id], slot_id, priority=14))
+
+    # 2. Резервный поиск по ключевым словам и корням слов (падежи русского языка)
+    tokens: list[str] = []
+    for kw in keywords or []:
+        for w in normalize_ru(kw).split():
+            if len(w) >= 3:
+                tokens.append(w)
+                if len(w) >= 6:
+                    tokens.append(w[:5])
+                elif len(w) == 5:
+                    tokens.append(w[:4])
+    tokens = list(dict.fromkeys(tokens))
+
+    scored: list[tuple[int, dict]] = []
+    if tokens:
+        for item in rows:
+            if item["row_id"] in used_ids:
                 continue
-            name, tags, url = row[0].strip(), row[1].strip(), row[2].strip()
-            desc = row[3].strip() if len(row) > 3 else ""
-            if not url:
-                continue
-            haystack = f"{name} {tags} {desc}".lower()
-            score = sum(1 for k in kw_lower if k in haystack)
-            if score <= 0:
-                continue
-            drive_id = extract_drive_file_id(url)
-            direct_url = f"https://lh3.googleusercontent.com/d/{drive_id}" if drive_id else url
-            results.append(
-                {
-                    "source": "ATO Photo Bank",
-                    "slot_id": slot_id,
-                    "title": name or "Фото из архива АТО",
-                    "thumb_url": direct_url,
-                    "full_url": direct_url,
-                    "page_url": url,
-                    "width": 2000,
-                    "height": 1500,
-                    "license": "Собственный архив АТО",
-                    "priority": 3 + score,
-                }
-            )
-    except Exception as exc:
-        print(f"Предупреждение Photo Bank: {exc}")
-    return results[:4]
+            hay = item["haystack"]
+            score = sum(1 for t in tokens if t in hay)
+            if score > 0:
+                scored.append((score, item))
+        scored.sort(key=lambda x: -x[0])
+
+    for score, item in scored[:4]:
+        used_ids.add(item["row_id"])
+        picked.append(_bank_item_to_candidate(item, slot_id, priority=9 + min(score, 4)))
+
+    return picked[:5]
 
 
 def search_wikimedia(query: str, slot_id: int, limit: int = 5) -> list[dict]:
@@ -990,7 +1109,7 @@ def search_wikimedia(query: str, slot_id: int, limit: int = 5) -> list[dict]:
             "https://commons.wikimedia.org/w/api.php",
             params=params,
             headers={"User-Agent": USER_AGENT},
-            timeout=25,
+            timeout=20,
         )
         resp.raise_for_status()
         pages = resp.json().get("query", {}).get("pages", {})
@@ -1019,6 +1138,7 @@ def search_wikimedia(query: str, slot_id: int, limit: int = 5) -> list[dict]:
             results.append(
                 {
                     "source": "Wikimedia Commons",
+                    "is_own_bank": False,
                     "slot_id": slot_id,
                     "title": raw_title[:120],
                     "thumb_url": thumb_url,
@@ -1027,7 +1147,7 @@ def search_wikimedia(query: str, slot_id: int, limit: int = 5) -> list[dict]:
                     "width": w,
                     "height": h,
                     "license": lic[:60],
-                    "priority": 2 if w >= 1200 else 1,
+                    "priority": 3 if w >= 1200 else 2,
                 }
             )
     except Exception as exc:
@@ -1038,17 +1158,13 @@ def search_wikimedia(query: str, slot_id: int, limit: int = 5) -> list[dict]:
 def search_openverse(query: str, slot_id: int, limit: int = 5) -> list[dict]:
     """Бесплатный поиск атмосферных CC-фото через Openverse без API-ключа."""
     results: list[dict] = []
-    params = {
-        "q": query,
-        "page_size": limit,
-        "mature": "false",
-    }
+    params = {"q": query, "page_size": limit, "mature": "false"}
     try:
         resp = requests.get(
             "https://api.openverse.org/v1/images/",
             params=params,
             headers={"User-Agent": USER_AGENT},
-            timeout=20,
+            timeout=15,
         )
         if resp.status_code != 200:
             print(f"Openverse HTTP {resp.status_code} для '{query}'")
@@ -1070,6 +1186,7 @@ def search_openverse(query: str, slot_id: int, limit: int = 5) -> list[dict]:
             results.append(
                 {
                     "source": f"Openverse ({item.get('source', 'cc')})",
+                    "is_own_bank": False,
                     "slot_id": slot_id,
                     "title": strip_html(item.get("title") or query)[:120],
                     "thumb_url": thumb_url,
@@ -1096,7 +1213,7 @@ def search_pexels(query: str, slot_id: int, limit: int = 5) -> list[dict]:
             "https://api.pexels.com/v1/search",
             params={"query": query, "per_page": limit},
             headers={"Authorization": PEXELS_API_KEY, "User-Agent": USER_AGENT},
-            timeout=20,
+            timeout=15,
         )
         resp.raise_for_status()
         for photo in resp.json().get("photos", []):
@@ -1112,6 +1229,7 @@ def search_pexels(query: str, slot_id: int, limit: int = 5) -> list[dict]:
             results.append(
                 {
                     "source": "Pexels",
+                    "is_own_bank": False,
                     "slot_id": slot_id,
                     "title": (photo.get("alt") or query)[:120],
                     "thumb_url": thumb_url,
@@ -1120,7 +1238,7 @@ def search_pexels(query: str, slot_id: int, limit: int = 5) -> list[dict]:
                     "width": w,
                     "height": h,
                     "license": "Pexels Free License",
-                    "priority": 3,
+                    "priority": 4,
                 }
             )
     except Exception as exc:
@@ -1128,39 +1246,59 @@ def search_pexels(query: str, slot_id: int, limit: int = 5) -> list[dict]:
     return results
 
 
-def collect_candidates(plan: dict) -> list[dict]:
+def collect_candidates(plan: dict, bank_rows: list[dict] | None = None) -> list[dict]:
     seen_urls: set[str] = set()
-    pool: list[dict] = []
+    own_pool: list[dict] = []
+    ext_pool: list[dict] = []
 
     def add_items(items: list[dict]) -> None:
         for item in items:
-            key = item["full_url"].split("?")[0]
+            key = item["full_url"].split("?")[0].split("=")[0]
             if key in seen_urls:
                 continue
             seen_urls.add(key)
-            pool.append(item)
+            if item.get("is_own_bank"):
+                own_pool.append(item)
+            else:
+                ext_pool.append(item)
 
     for slot in plan.get("slots", []):
         slot_id = int(slot.get("id", 1))
-        add_items(search_photo_bank(slot.get("bank_keywords") or [], slot_id))
+        add_items(
+            search_photo_bank(
+                slot.get("bank_keywords") or [],
+                slot_id,
+                bank_rows=bank_rows,
+                selected_row_ids=slot.get("bank_row_ids") or [],
+            )
+        )
 
-        for q in (slot.get("wikimedia_queries") or [])[:2]:
-            add_items(search_wikimedia(q, slot_id, limit=4))
-            time.sleep(0.3)
+    # Параллельный опрос внешних источников
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
+        futures = []
+        for slot in plan.get("slots", []):
+            slot_id = int(slot.get("id", 1))
+            for q in (slot.get("wikimedia_queries") or [])[:2]:
+                futures.append(ex.submit(search_wikimedia, q, slot_id, 4))
+            for q in (slot.get("stock_queries") or [])[:2]:
+                if PEXELS_API_KEY:
+                    futures.append(ex.submit(search_pexels, q, slot_id, 4))
+                futures.append(ex.submit(search_openverse, q, slot_id, 3))
+        for fut in concurrent.futures.as_completed(futures):
+            try:
+                add_items(fut.result())
+            except Exception as exc:
+                print(f"Предупреждение при внешнем поиске: {exc}")
 
-        for q in (slot.get("stock_queries") or [])[:2]:
-            if PEXELS_API_KEY:
-                add_items(search_pexels(q, slot_id, limit=4))
-            add_items(search_openverse(q, slot_id, limit=4))
-            time.sleep(0.3)
+    own_pool.sort(key=lambda x: -x.get("priority", 1))
+    ext_pool.sort(key=lambda x: (-x.get("priority", 1), -(x.get("width", 0) * x.get("height", 0))))
 
-    # Сортируем по приоритету и разрешению, равномерно беря кандидатов со всех слотов
-    pool.sort(key=lambda x: (-x.get("priority", 1), -(x.get("width", 0) * x.get("height", 0))))
+    # Сначала берём до 6 лучших из своей Медиатеки, остальное (до 12) добираем сбалансированно из внешних
+    balanced: list[dict] = own_pool[:6]
     by_slot: dict[int, list[dict]] = {}
-    for item in pool:
+    for item in ext_pool:
         by_slot.setdefault(item["slot_id"], []).append(item)
 
-    balanced: list[dict] = []
     max_candidates = 12
     round_idx = 0
     while len(balanced) < max_candidates:
@@ -1174,10 +1312,21 @@ def collect_candidates(plan: dict) -> list[dict]:
         if not added_any:
             break
         round_idx += 1
+
+    print(f"В проверку Vision идёт: из Медиатеки АТО — {len(own_pool[:6])}, внешних — {len(balanced) - len(own_pool[:6])}")
     return balanced
 
 
 # ================= ШАГ 3: GEMINI VISION «КОШЕРНЫЙ» И ПОЛИГРАФИЧЕСКИЙ ФИЛЬТР =================
+def _download_thumb(cand: dict) -> tuple[dict, bytes, str] | None:
+    try:
+        img_bytes, mime = fetch_image_bytes(cand["thumb_url"], max_bytes=5 * 1024 * 1024, timeout=12)
+        return cand, img_bytes, mime
+    except Exception as exc:
+        print(f"Пропуск превью ({cand['source']}): {exc}")
+        return None
+
+
 def curate_candidates_with_vision(
     title: str,
     rubric: str,
@@ -1198,16 +1347,19 @@ def curate_candidates_with_vision(
 ПЛАН СЛОТОВ В СТАТЬЕ:
 {slots_desc}
 
-ЖЁСТКИЙ ЧЕК-ЛИСТ ОТСЕВА (ОТКЛОНЯЙ БЕЗ ЖАЛОСТИ, ЕСЛИ ЕСТЬ ХОТЯ БЫ ОДИН ПУНКТ):
-1. Любая нееврейская религиозная символика: кресты, церкви, иконы, статуи, мечети, буддийские символы, рождественские ёлки/венок.
-2. Нескромные изображения (женщины в нескромной одежде, пляжи, романтика, неуместные портреты) — строго стандарты цниюта хасидской ешивы.
-3. Водяные знаки, логотипы стоков, крупный посторонний текст поверх фото, мемы, коллажи, грязные кривые сканы, обрезанные головы.
-4. Дешёвые «офисные» стоки (улыбающиеся люди в костюмах, рукопожатия, искусственные позы) и кадры мимо темы статьи.
-5. Искажённый/бессмысленный ивритский текст или ошибки в святых предметах (если заметны).
+ПРИОРИТЕТ СВОЕЙ МЕДИАТЕКИ:
+Кандидаты с источником «Медиатека АТО» — это собственный проверенный архив журнала (фото Ребе, Ребе Раяца, развороты и т.д.). При равном качестве и точном попадании в тему ОТДАВАЙ ИМ ПРЕДПОЧТЕНИЕ. Но если конкретное фото из Медиатеки не подходит по смыслу к этой статье — спокойно отклоняй его.
+
+ЖЁСТКИЙ ЧЕК-ЛИСТ ОТСЕВА (ОТКЛОНЯЙ БЕЗ ЖАЛОСТИ):
+1. Любая нееврейская религиозная символика: кресты, церкви, иконы, статуи, мечети, буддийские символы, рождественские ёлки.
+2. Нескромные изображения — строго стандарты цниюта хасидской ешивы.
+3. Водяные знаки, логотипы стоков, крупный посторонний текст поверх фото, мемы, коллажи, грязные сканы, обрезанные головы.
+4. Дешёвые «офисные» стоки и кадры мимо темы статьи.
+5. Искажённый ивритский текст или ошибки в святых предметах.
 
 ЗАДАЧА:
-Выбери до {photo_count} ЛУЧШИХ и наиболее РАЗНООБРАЗНЫХ фотографий (желательно закрыть разные слоты статьи, не брать два почти одинаковых кадра).
-Если достойных кадров меньше {photo_count} — верни только действительно хорошие (оценка 7–10). Если все плохие — верни пустой список `selected: []`.
+Выбери до {photo_count} ЛУЧШИХ и РАЗНООБРАЗНЫХ фотографий (желательно закрыть разные слоты статьи).
+Если достойных кадров меньше {photo_count} — верни только хорошие (оценка 7–10).
 
 Верни строго JSON:
 {{
@@ -1224,20 +1376,20 @@ def curate_candidates_with_vision(
   "rejected_summary_ru": "Кратко (1 строка), почему отсеяны остальные"
 }}"""
 
+    loaded_pairs: list[tuple[dict, bytes, str]] = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
+        for res in ex.map(_download_thumb, candidates):
+            if res is not None:
+                loaded_pairs.append(res)
+
+    if not loaded_pairs:
+        return []
+
     parts: list[dict] = [{"text": intro_prompt}]
     loaded_map: dict[int, dict] = {}
-    num = 0
-
-    for cand in candidates:
-        try:
-            img_bytes, mime = fetch_image_bytes(cand["thumb_url"], max_bytes=5 * 1024 * 1024, timeout=20)
-        except Exception as exc:
-            print(f"Пропуск превью ({cand['source']}): {exc}")
-            continue
-
-        num += 1
+    for num, (cand, img_bytes, mime) in enumerate(loaded_pairs, 1):
         loaded_map[num] = cand
-        res_str = f"{cand['width']}×{cand['height']} px" if cand.get("width") else "размер не указан"
+        res_str = f"{cand['width']}×{cand['height']} px" if cand.get("width") else "архивный оригинал"
         parts.append(
             {
                 "text": (
@@ -1255,9 +1407,6 @@ def curate_candidates_with_vision(
                 }
             }
         )
-
-    if not loaded_map:
-        return []
 
     verdict = call_gemini(parts, temperature=0.2, timeout=180)
     picks: list[dict] = []
@@ -1280,7 +1429,7 @@ def curate_candidates_with_vision(
     return picks
 
 
-# ================= ПУБЛИЧНАЯ ФУНКЦИЯ (ГОТОВА ДЛЯ ЭТАПА 2 — TELEGRAM-БОТА) =================
+# ================= ПУБЛИЧНАЯ ФУНКЦИЯ =================
 def find_best_photos_for_article(
     title: str,
     source_input: str = "",
@@ -1290,11 +1439,13 @@ def find_best_photos_for_article(
     text_content, pdf_bytes, source_label = load_article_input(source_input)
     print(f"Источник статьи: {source_label}")
 
-    print("1/3. Gemini составляет визуальный план статьи...")
-    plan = plan_visuals_with_gemini(title, rubric, text_content, pdf_bytes, photo_count)
+    bank_rows = load_photo_bank_rows()
 
-    print("2/3. Поиск кандидатов (Photo Bank / Wikimedia / Openverse / Pexels)...")
-    candidates = collect_candidates(plan)
+    print("1/3. Gemini составляет визуальный план статьи (с учётом Медиатеки АТО)...")
+    plan = plan_visuals_with_gemini(title, rubric, text_content, pdf_bytes, photo_count, bank_rows=bank_rows)
+
+    print("2/3. Поиск кандидатов (Медиатека АТО / Wikimedia / Openverse / Pexels)...")
+    candidates = collect_candidates(plan, bank_rows=bank_rows)
     print(f"Найдено уникальных кандидатов для проверки: {len(candidates)}")
 
     print("3/3. Gemini Vision проверяет кандидатов по редакционному фильтру...")
@@ -1361,7 +1512,7 @@ def send_results_to_telegram(title: str, rubric: str, plan: dict, picks: list[di
             quality_badge = "✅ Годно для печати A4" if max(w, h) >= 1200 else "⚠️ Архивное разрешение (лучше небольшим блоком)"
             res_line = f"{w}×{h} px • {quality_badge}"
         else:
-            res_line = "Оригинал без сжатия"
+            res_line = "Оригинал без сжатия из Медиатеки АТО"
 
         caption = (
             f"<b>Вариант #{idx}</b> (оценка {pick['score']}/10)\n"
@@ -1377,7 +1528,6 @@ def send_results_to_telegram(title: str, rubric: str, plan: dict, picks: list[di
             ensure_ascii=False,
         )
 
-        # Пытаемся скачать оригинал без сжатия; если сервер не отдал — берём превью
         img_bytes = b""
         mime = ""
         for url_try in (pick["full_url"], pick["thumb_url"]):
