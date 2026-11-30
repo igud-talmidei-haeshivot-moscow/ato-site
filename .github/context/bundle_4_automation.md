@@ -1,5 +1,5 @@
 # КОНТЕКСТ 4 • БОТ, ПРОМПТЫ И GITHUB ACTIONS (АТО • תשפ״ז)
-_Автоматически собрано из ветки `main`: 2026-11-30 15:38 UTC_
+_Автоматически собрано из ветки `main`: 2026-11-30 15:50 UTC_
 
 ---
 
@@ -2035,7 +2035,7 @@ def send_results_to_telegram(title: str, rubric: str, plan: dict, picks: list[di
     ]
     if safe_summary:
         header_lines.append(f"\n{safe_summary}")
-   if stats:
+    if stats:
         stats_str = ", ".join(f"{html.escape(k)} ({v})" for k, v in stats.items())
         header_lines.append(f"\n🔎 <b>Проверено кандидатов:</b> {stats_str}")
     if plan.get("_rejected_note"):
