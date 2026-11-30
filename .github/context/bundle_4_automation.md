@@ -1,5 +1,5 @@
 # КОНТЕКСТ 4 • БОТ, ПРОМПТЫ И GITHUB ACTIONS (АТО • תשפ״ז)
-_Автоматически собрано из ветки `main`: 2026-11-30 06:13 UTC_
+_Автоматически собрано из ветки `main`: 2026-11-30 06:14 UTC_
 
 ---
 
@@ -1953,6 +1953,7 @@ jobs:
 
       - name: Generate and send Telegram drafts
         env:
+          PYTHONUNBUFFERED: '1'
           PYTHONDONTWRITEBYTECODE: '1'
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
