@@ -207,11 +207,10 @@ def format_bank_catalog_for_prompt(bank_rows: list[dict], max_items: int = 120) 
     return "\n".join(lines)
 
 
-# ================= GEMINI API (ДИНАМИЧЕСКИЙ ВЫБОР МОДЕЛИ) =================
 # ================= GEMINI API (ДИНАМИЧЕСКИЙ ВЫБОР И ПЕРЕБОР СВОБОДНЫХ МОДЕЛЕЙ) =================
 
 def discover_gemini_models() -> list[str]:
-    """Запрашивает у Google API все актуальные модели с поддержкой generateContent и сортирует по надёжности."""
+    """Запрашивает у Google API актуальные модели с поддержкой generateContent и сортирует по доступности."""
     candidates: list[str] = []
     if GEMINI_MODEL:
         candidates.append(GEMINI_MODEL)
@@ -219,7 +218,7 @@ def discover_gemini_models() -> list[str]:
     skip_words = (
         "tts", "audio", "image", "imagen", "veo", "embedding",
         "aqa", "live", "robotics", "computer-use", "deep-research",
-        "bisect", "1.0", "pro-vision",
+        "bisect", "1.0", "2.0", "2.5", "pro-vision",
     )
 
     def _model_rank(name: str) -> tuple[int, str]:
@@ -228,19 +227,22 @@ def discover_gemini_models() -> list[str]:
         is_lite = "lite" in low
         is_flash = "flash" in low
         is_pro = "pro" in low
+        is_omni = "omni" in low
 
-        if low == "gemini-flash-latest":
-            tier = 60
-        elif is_flash and not is_lite and not is_preview:
-            tier = 50  # стабильные производственные Flash-модели
+        if is_omni:
+            tier = 12  # у omni-моделей на бесплатном ключе нулевая квота (429)
+        elif is_flash and not is_lite and not is_preview and low != "gemini-flash-latest":
+            tier = 60  # быстрые стабильные Flash-модели (например, gemini-3.6-flash)
         elif is_flash and is_lite and not is_preview:
-            tier = 40  # быстрые Flash-Lite (отдельная квота, редко дают 503)
+            tier = 55  # стабильные Flash-Lite (отдельная квота, отвечают мгновенно)
+        elif low == "gemini-flash-latest":
+            tier = 50
         elif is_flash and is_preview:
-            tier = 30  # свежие preview/экспериментальные Flash
+            tier = 40  # свежие preview Flash / Flash-Lite
         elif low == "gemini-pro-latest" or (is_pro and not is_preview):
-            tier = 20  # стабильные Pro (отдельная квота, отлично работают с Vision)
+            tier = 25  # стабильные Pro
         else:
-            tier = 10
+            tier = 15
         return (tier, name)
 
     try:
@@ -269,28 +271,66 @@ def discover_gemini_models() -> list[str]:
     except Exception as exc:
         print(f"Предупреждение: не удалось получить список моделей Gemini: {exc}")
 
-    for fallback in ("gemini-flash-latest", "gemini-flash-lite-latest", "gemini-pro-latest"):
+    for fallback in ("gemini-flash-lite-latest", "gemini-flash-latest", "gemini-pro-latest"):
         if fallback not in candidates:
             candidates.append(fallback)
 
     return candidates[:15]
 
 
+def _repair_json_quotes(text: str) -> str:
+    """Экранирует неэкранированные двойные кавычки внутри JSON-строк (ивритские חב\"ד, י\"ד и цитаты)."""
+    out: list[str] = []
+    in_string = False
+    n = len(text)
+    i = 0
+    while i < n:
+        ch = text[i]
+        if ch == "\\" and in_string:
+            out.append(ch)
+            if i + 1 < n:
+                out.append(text[i + 1])
+                i += 2
+                continue
+        elif ch == '"':
+            if not in_string:
+                in_string = True
+                out.append(ch)
+            else:
+                j = i + 1
+                while j < n and text[j] in " \t\r\n":
+                    j += 1
+                next_ch = text[j] if j < n else ""
+                if next_ch in (",", "}", "]", ":", ""):
+                    in_string = False
+                    out.append(ch)
+                else:
+                    out.append('\\"')
+        else:
+            out.append(ch)
+        i += 1
+    repaired = "".join(out)
+    repaired = re.sub(r",\s*([}\]])", r"\1", repaired)
+    return repaired
+
+
 def parse_json_response(text: str) -> dict:
     cleaned = (text or "").strip()
     cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(r"\s*```$", "", cleaned)
+
+    match = re.search(r"\{[\s\S]*\}", cleaned)
+    raw_json = match.group(0) if match else cleaned
+
     try:
-        return json.loads(cleaned)
+        return json.loads(raw_json)
     except json.JSONDecodeError:
-        match = re.search(r"\{[\s\S]*\}", cleaned)
-        if match:
-            return json.loads(match.group(0))
-        raise
+        return json.loads(_repair_json_quotes(raw_json))
 
 
 def call_gemini(parts: list[dict], temperature: float = 0.25, timeout: int = 180) -> dict:
     models = discover_gemini_models()
+    per_model_timeout = min(timeout, 75)
     payload = {
         "contents": [{"parts": parts}],
         "generationConfig": {
@@ -308,7 +348,7 @@ def call_gemini(parts: list[dict], temperature: float = 0.25, timeout: int = 180
                 endpoint,
                 params={"key": GEMINI_API_KEY},
                 json=payload,
-                timeout=timeout,
+                timeout=per_model_timeout,
             )
             if resp.status_code == 200:
                 data = resp.json()
@@ -330,7 +370,7 @@ def call_gemini(parts: list[dict], temperature: float = 0.25, timeout: int = 180
             tried_errors.append(f"{model_name} (HTTP {resp.status_code})")
             print(f"Модель {model_name} недоступна/занята (HTTP {resp.status_code}: {short_err}), пробую следующую...")
             if resp.status_code in (429, 503):
-                time.sleep(2)
+                time.sleep(1.5)
             continue
 
         except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as exc:
@@ -344,7 +384,6 @@ def call_gemini(parts: list[dict], temperature: float = 0.25, timeout: int = 180
 
     summary = "; ".join(tried_errors[-6:]) if tried_errors else "список моделей пуст"
     raise RuntimeError(f"Ни одна из {len(models)} проверенных моделей Gemini не ответила: {summary}")
-
 
 # ================= ШАГ 1: ВИЗУАЛЬНЫЙ ПЛАН СТАТЬИ =================
 def plan_visuals_with_gemini(
