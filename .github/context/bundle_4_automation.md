@@ -1,5 +1,5 @@
 # КОНТЕКСТ 4 • БОТ, ПРОМПТЫ И GITHUB ACTIONS (АТО • תשפ״ז)
-_Автоматически собрано из ветки `main`: 2026-11-30 07:55 UTC_
+_Автоматически собрано из ветки `main`: 2026-11-30 07:59 UTC_
 
 ---
 
@@ -661,12 +661,13 @@ import os
 import re
 import sys
 import time
+from urllib.parse import quote_plus, urljoin
 
 import requests
 
 # ================= КОНФИГУРАЦИЯ =================
 USER_AGENT = (
-    "ATO-PhotoFinder/1.1 "
+    "ATO-PhotoFinder/1.2 "
     "(https://igud-talmidei-haeshivot-moscow.github.io/ato-site/; contact: @ATO_Moscow)"
 )
 
@@ -711,6 +712,23 @@ def extract_drive_file_id(url: str) -> str:
 def extract_google_doc_id(url: str) -> str:
     match = re.search(r"docs\.google\.com/document/d/([a-zA-Z0-9_-]+)", url or "")
     return match.group(1) if match else ""
+
+
+def upgrade_image_urls(raw_url: str) -> tuple[str, str]:
+    """Превращает превью Google Drive / CDN в пару (thumb_url, full_url) высокого качества."""
+    clean = (raw_url or "").strip()
+    if not clean:
+        return "", ""
+    drive_id = extract_drive_file_id(clean)
+    if drive_id:
+        return (
+            f"https://lh3.googleusercontent.com/d/{drive_id}=w800",
+            f"https://lh3.googleusercontent.com/d/{drive_id}=s0",
+        )
+    if "googleusercontent.com/" in clean:
+        base = re.sub(r"=[swh]\d+[^/?#]*$", "", clean)
+        return f"{base}=w800", f"{base}=s0"
+    return clean, clean
 
 
 def detect_image_mime(data: bytes) -> str:
@@ -976,11 +994,11 @@ def plan_visuals_with_gemini(
 - Рубрика: {rubric or "Авто"}
 {bank_section}
 ПРАВИЛА СОСТАВЛЕНИЯ ЗАПРОСОВ:
-1. Пиши внешние поисковые запросы (`wikimedia_queries`, `stock_queries`) СТРОГО НА АНГЛИЙСКОМ ЯЗЫКЕ (2–5 слов, максимально конкретные предметы, места или исторические имена).
-2. Для исторических личностей Хабада, дат, мест, синагог, свитков и старых книг давай точные запросы в `wikimedia_queries`.
-3. Для атмосферных и предметных кадров давай конкретные визуальные образы в `stock_queries` — НИКАКОЙ абстракции вроде "spirituality" или "soul".
-4. В `bank_keywords` пиши короткие ключевые слова НА РУССКОМ (например: "Ребе", "Раяц", "770", "развороты", "книги", "свечи"), а в `bank_row_ids` — номера подходящих файлов из каталога Медиатеки выше (если есть подходящие).
-5. Избегай тем, которые приведут к чужой религиозной символике или неуместным стоковым портретам.
+1. Пиши внешние поисковые запросы (`rebbedrive_queries`, `wikimedia_queries`, `stock_queries`) СТРОГО НА АНГЛИЙСКОМ ЯЗЫКЕ (2–4 слова, максимально конкретные).
+2. В `rebbedrive_queries` дай 1–2 точных запроса для фотоархива Хабада RebbeDrive (например: "19 Kislev", "Farbrengen", "770", "Sukkos", "Chanukah", "Dollars", "Tanya", "Yeshiva", "Simchas Torah", "5750"). Если статья не связана с Ребе/Хабадом напрямую, всё равно укажи близкий хасидский сюжет (например, "Farbrengen" или "Study").
+3. В `wikimedia_queries` дай 1–2 запроса для исторических мест, предыдущих Ребе, старинных книг и свитков.
+4. В `stock_queries` дай 1–2 предметных атмосферных запроса без абстракций (пример: "open antique book warm light", "shabbat candles glowing dark").
+5. В `bank_keywords` пиши короткие ключевые слова НА РУССКОМ (например: "Ребе", "Раяц", "770", "развороты"), а в `bank_row_ids` — номера подходящих файлов из каталога Медиатеки выше.
 6. Подготовь ровно {slot_count} визуальных слота в тексте.
 
 Верни строго JSON такого формата:
@@ -995,8 +1013,9 @@ def plan_visuals_with_gemini(
       "caption_ru": "Готовая журнальная подпись под фото на русском (без кавычек вокруг)",
       "bank_row_ids": [1, 2],
       "bank_keywords": ["Ребе", "развороты"],
-      "wikimedia_queries": ["exact english query 1", "exact english query 2"],
-      "stock_queries": ["atmospheric english query 1", "atmospheric english query 2"]
+      "rebbedrive_queries": ["19 Kislev", "Farbrengen"],
+      "wikimedia_queries": ["exact english query 1"],
+      "stock_queries": ["atmospheric english query 1"]
     }}
   ]
 }}"""
@@ -1050,7 +1069,6 @@ def search_photo_bank(
     picked: list[dict] = []
     used_ids: set[int] = set()
 
-    # 1. Прямой выбор Gemini из каталога Медиатеки
     for raw_id in selected_row_ids or []:
         try:
             r_id = int(raw_id)
@@ -1058,9 +1076,8 @@ def search_photo_bank(
             continue
         if r_id in by_id and r_id not in used_ids:
             used_ids.add(r_id)
-            picked.append(_bank_item_to_candidate(by_id[r_id], slot_id, priority=14))
+            picked.append(_bank_item_to_candidate(by_id[r_id], slot_id, priority=15))
 
-    # 2. Резервный поиск по ключевым словам и корням слов (падежи русского языка)
     tokens: list[str] = []
     for kw in keywords or []:
         for w in normalize_ru(kw).split():
@@ -1085,9 +1102,227 @@ def search_photo_bank(
 
     for score, item in scored[:4]:
         used_ids.add(item["row_id"])
-        picked.append(_bank_item_to_candidate(item, slot_id, priority=9 + min(score, 4)))
+        picked.append(_bank_item_to_candidate(item, slot_id, priority=12 + min(score, 3)))
 
     return picked[:5]
+
+
+# ================= ПОИСК ПО REBBEDRIVE.COM/PHOTOS =================
+def _walk_json_for_images(node, out: list[dict], depth: int = 0) -> None:
+    if depth > 12 or len(out) >= 40:
+        return
+    if isinstance(node, dict):
+        img_url = ""
+        title = ""
+        page_url = ""
+        for k, v in node.items():
+            kl = str(k).lower()
+            if isinstance(v, str):
+                if any(ext in v.lower() for ext in (".jpg", ".jpeg", ".png", ".webp", "googleusercontent.com", "rebbedrive")):
+                    if v.startswith("http") or v.startswith("/"):
+                        if "logo" not in v.lower() and "icon" not in v.lower():
+                            if not img_url or "large" in kl or "full" in kl or "original" in kl or "src" in kl:
+                                img_url = v
+                if kl in ("title", "caption", "name", "description", "alt", "event") and 2 <= len(v.strip()) <= 180:
+                    if not title:
+                        title = v.strip()
+                if kl in ("url", "link", "href", "slug", "path") and ("/photo" in v.lower() or "drive.google" in v.lower()):
+                    page_url = v.strip()
+            elif isinstance(v, (dict, list)):
+                _walk_json_for_images(v, out, depth + 1)
+
+        if img_url:
+            out.append({"raw_url": img_url, "title": title, "page_url": page_url})
+    elif isinstance(node, list):
+        for item in node:
+            _walk_json_for_images(item, out, depth + 1)
+
+
+def _search_rebbedrive_http(query: str) -> list[dict]:
+    """Быстрый поиск по RebbeDrive через HTTP + __NEXT_DATA__ / HTML."""
+    found: list[dict] = []
+    urls_to_try = [
+        f"https://www.rebbedrive.com/photos?q={quote_plus(query)}",
+        f"https://www.rebbedrive.com/photos?search={quote_plus(query)}",
+    ]
+    for target_url in urls_to_try:
+        try:
+            resp = requests.get(target_url, headers={"User-Agent": USER_AGENT}, timeout=15, allow_redirects=True)
+            if not resp.ok:
+                continue
+            html_text = resp.text
+
+            # 1. Пробуем распарсить JSON состояние страницы (Next.js __NEXT_DATA__)
+            next_match = re.search(
+                r'<script[^>]*id="__NEXT_DATA__"[^>]*>([\s\S]*?)</script>',
+                html_text,
+                flags=re.IGNORECASE,
+            )
+            if next_match:
+                try:
+                    data_tree = json.loads(next_match.group(1))
+                    _walk_json_for_images(data_tree, found)
+                except Exception:
+                    pass
+
+            # 2. Ищем прямые ссылки на картинки / Google Drive в HTML
+            for m in re.finditer(
+                r'https?://(?:lh3\.googleusercontent\.com/d/[a-zA-Z0-9_-]+(?:=[a-zA-Z0-9_-]+)?|[^"\'\s<>]+\.(?:jpg|jpeg|png|webp))',
+                html_text,
+                flags=re.IGNORECASE,
+            ):
+                u = m.group(0)
+                if any(bad in u.lower() for bad in ("logo", "icon", "favicon", "avatar", "sprite", "og-image")):
+                    continue
+                found.append({"raw_url": u, "title": query, "page_url": target_url})
+
+            if found:
+                break
+        except Exception as exc:
+            print(f"RebbeDrive HTTP ({query}): {exc}")
+
+    return found
+
+
+def search_rebbedrive_batch(slot_queries: list[tuple[int, str]], per_query_limit: int = 4) -> list[dict]:
+    """Ищет фото на rebbedrive.com/photos по списку (slot_id, query): сначала HTTP, затем headless Chromium."""
+    if not slot_queries:
+        return []
+
+    raw_hits: list[tuple[int, str, dict]] = []
+    seen_urls: set[str] = set()
+
+    def register_hit(slot_id: int, query: str, item: dict) -> None:
+        raw_u = urljoin("https://www.rebbedrive.com", item.get("raw_url") or "")
+        if not raw_u.startswith("http"):
+            return
+        thumb_u, full_u = upgrade_image_urls(raw_u)
+        dedup_key = full_u.split("?")[0].split("=")[0]
+        if dedup_key in seen_urls:
+            return
+        seen_urls.add(dedup_key)
+        page_u = urljoin("https://www.rebbedrive.com", item.get("page_url") or f"/photos?q={quote_plus(query)}")
+        raw_hits.append(
+            (
+                slot_id,
+                query,
+                {
+                    "title": (item.get("title") or query)[:140],
+                    "thumb_url": thumb_u,
+                    "full_url": full_u,
+                    "page_url": page_u,
+                },
+            )
+        )
+
+    # Этап 1: быстрый HTTP-поиск
+    for slot_id, q in slot_queries:
+        items = _search_rebbedrive_http(q)
+        for it in items[:per_query_limit]:
+            register_hit(slot_id, q, it)
+
+    # Этап 2: если страница рендерится на клиенте через JS — запускаем headless Chromium
+    if len(raw_hits) < 2:
+        try:
+            from playwright.sync_api import sync_playwright
+
+            with sync_playwright() as p:
+                browser = p.chromium.launch(headless=True)
+                context = browser.new_context(
+                    user_agent=USER_AGENT,
+                    viewport={"width": 1440, "height": 1000},
+                )
+                page = context.new_page()
+
+                for slot_id, q in slot_queries:
+                    try:
+                        search_url = f"https://www.rebbedrive.com/photos?q={quote_plus(q)}"
+                        page.goto(search_url, wait_until="networkidle", timeout=25000)
+                        page.wait_for_timeout(1500)
+
+                        # Если на странице есть поле поиска — дополнительно вводим запрос в него
+                        search_input = page.locator(
+                            'input[type="search"], input[placeholder*="Search" i], input[placeholder*="Поиск" i], input[type="text"]'
+                        ).first
+                        if search_input.count() > 0:
+                            try:
+                                search_input.fill(q)
+                                search_input.press("Enter")
+                                page.wait_for_timeout(2200)
+                            except Exception:
+                                pass
+
+                        # Небольшая прокрутка для подгрузки lazy-load карточек
+                        page.evaluate("window.scrollBy(0, 1200)")
+                        page.wait_for_timeout(1000)
+
+                        extracted = page.evaluate(
+                            """() => {
+                              const out = [];
+                              const imgs = Array.from(document.querySelectorAll('img'));
+                              for (const img of imgs) {
+                                const src = img.currentSrc || img.src || img.getAttribute('data-src') || '';
+                                if (!src || src.startsWith('data:')) continue;
+                                const rect = img.getBoundingClientRect();
+                                const w = img.naturalWidth || rect.width || 0;
+                                const h = img.naturalHeight || rect.height || 0;
+                                if (w < 160 || h < 120) continue;
+                                const low = src.toLowerCase();
+                                if (low.includes('logo') || low.includes('icon') || low.includes('avatar')) continue;
+
+                                const linkEl = img.closest('a');
+                                const cardEl = img.closest('figure, article, [class*="card" i], [class*="photo" i], [class*="item" i], div');
+                                const caption = (
+                                  img.alt ||
+                                  (cardEl ? cardEl.innerText : '') ||
+                                  ''
+                                ).replace(/\\s+/g, ' ').trim().slice(0, 140);
+
+                                out.push({
+                                  raw_url: src,
+                                  title: caption,
+                                  page_url: linkEl ? linkEl.href : window.location.href
+                                });
+                              }
+                              return out;
+                            }"""
+                        )
+                        added_for_q = 0
+                        for it in extracted:
+                            before = len(raw_hits)
+                            register_hit(slot_id, q, it)
+                            if len(raw_hits) > before:
+                                added_for_q += 1
+                            if added_for_q >= per_query_limit:
+                                break
+                    except Exception as exc:
+                        print(f"RebbeDrive Playwright ({q}): {exc}")
+
+                browser.close()
+        except ImportError:
+            print("Playwright не установлен — использую только HTTP-поиск по RebbeDrive.")
+        except Exception as exc:
+            print(f"Предупреждение RebbeDrive browser: {exc}")
+
+    results: list[dict] = []
+    for slot_id, q, data in raw_hits:
+        results.append(
+            {
+                "source": "RebbeDrive",
+                "is_own_bank": True,
+                "slot_id": slot_id,
+                "title": data["title"] or f"RebbeDrive: {q}",
+                "thumb_url": data["thumb_url"],
+                "full_url": data["full_url"],
+                "page_url": data["page_url"],
+                "width": 0,
+                "height": 0,
+                "license": "RebbeDrive Archive",
+                "priority": 11,
+            }
+        )
+    print(f"Найдено кандидатов на RebbeDrive: {len(results)}")
+    return results
 
 
 def search_wikimedia(query: str, slot_id: int, limit: int = 5) -> list[dict]:
@@ -1262,6 +1497,7 @@ def collect_candidates(plan: dict, bank_rows: list[dict] | None = None) -> list[
             else:
                 ext_pool.append(item)
 
+    rebbedrive_tasks: list[tuple[int, str]] = []
     for slot in plan.get("slots", []):
         slot_id = int(slot.get("id", 1))
         add_items(
@@ -1272,8 +1508,14 @@ def collect_candidates(plan: dict, bank_rows: list[dict] | None = None) -> list[
                 selected_row_ids=slot.get("bank_row_ids") or [],
             )
         )
+        for q in (slot.get("rebbedrive_queries") or [])[:2]:
+            rebbedrive_tasks.append((slot_id, q))
 
-    # Параллельный опрос внешних источников
+    # Поиск по RebbeDrive (одной сессией на все слоты)
+    if rebbedrive_tasks:
+        add_items(search_rebbedrive_batch(rebbedrive_tasks[:4], per_query_limit=4))
+
+    # Параллельный опрос остальных внешних источников
     with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
         futures = []
         for slot in plan.get("slots", []):
@@ -1293,13 +1535,13 @@ def collect_candidates(plan: dict, bank_rows: list[dict] | None = None) -> list[
     own_pool.sort(key=lambda x: -x.get("priority", 1))
     ext_pool.sort(key=lambda x: (-x.get("priority", 1), -(x.get("width", 0) * x.get("height", 0))))
 
-    # Сначала берём до 6 лучших из своей Медиатеки, остальное (до 12) добираем сбалансированно из внешних
-    balanced: list[dict] = own_pool[:6]
+    # Берём до 8 приоритетных кадров (Медиатека АТО + RebbeDrive), остальное (до 14) добираем из внешних
+    balanced: list[dict] = own_pool[:8]
     by_slot: dict[int, list[dict]] = {}
     for item in ext_pool:
         by_slot.setdefault(item["slot_id"], []).append(item)
 
-    max_candidates = 12
+    max_candidates = 14
     round_idx = 0
     while len(balanced) < max_candidates:
         added_any = False
@@ -1313,7 +1555,10 @@ def collect_candidates(plan: dict, bank_rows: list[dict] | None = None) -> list[
             break
         round_idx += 1
 
-    print(f"В проверку Vision идёт: из Медиатеки АТО — {len(own_pool[:6])}, внешних — {len(balanced) - len(own_pool[:6])}")
+    print(
+        f"В проверку Vision идёт: приоритетных (Медиатека АТО / RebbeDrive) — {len(own_pool[:8])}, "
+        f"дополнительных — {len(balanced) - len(own_pool[:8])}"
+    )
     return balanced
 
 
@@ -1347,8 +1592,8 @@ def curate_candidates_with_vision(
 ПЛАН СЛОТОВ В СТАТЬЕ:
 {slots_desc}
 
-ПРИОРИТЕТ СВОЕЙ МЕДИАТЕКИ:
-Кандидаты с источником «Медиатека АТО» — это собственный проверенный архив журнала (фото Ребе, Ребе Раяца, развороты и т.д.). При равном качестве и точном попадании в тему ОТДАВАЙ ИМ ПРЕДПОЧТЕНИЕ. Но если конкретное фото из Медиатеки не подходит по смыслу к этой статье — спокойно отклоняй его.
+ПРИОРИТЕТ ХАСИДСКИХ АРХИВОВ:
+Кандидаты с источником «Медиатека АТО» и «RebbeDrive» — это аутентичные хасидские фотоархивы (Ребе, 770, фарбренгены, события Хабада). При хорошем качестве и соответствии теме ОТДАВАЙ ИМ ПРЕДПОЧТЕНИЕ. Но если конкретное фото не подходит по смыслу, размыто или является технической иконкой — спокойно отклоняй его.
 
 ЖЁСТКИЙ ЧЕК-ЛИСТ ОТСЕВА (ОТКЛОНЯЙ БЕЗ ЖАЛОСТИ):
 1. Любая нееврейская религиозная символика: кресты, церкви, иконы, статуи, мечети, буддийские символы, рождественские ёлки.
@@ -1441,10 +1686,10 @@ def find_best_photos_for_article(
 
     bank_rows = load_photo_bank_rows()
 
-    print("1/3. Gemini составляет визуальный план статьи (с учётом Медиатеки АТО)...")
+    print("1/3. Gemini составляет визуальный план статьи (Медиатека АТО + RebbeDrive + архивы)...")
     plan = plan_visuals_with_gemini(title, rubric, text_content, pdf_bytes, photo_count, bank_rows=bank_rows)
 
-    print("2/3. Поиск кандидатов (Медиатека АТО / Wikimedia / Openverse / Pexels)...")
+    print("2/3. Поиск кандидатов (Медиатека АТО / RebbeDrive / Wikimedia / стоки)...")
     candidates = collect_candidates(plan, bank_rows=bank_rows)
     print(f"Найдено уникальных кандидатов для проверки: {len(candidates)}")
 
@@ -1512,7 +1757,7 @@ def send_results_to_telegram(title: str, rubric: str, plan: dict, picks: list[di
             quality_badge = "✅ Годно для печати A4" if max(w, h) >= 1200 else "⚠️ Архивное разрешение (лучше небольшим блоком)"
             res_line = f"{w}×{h} px • {quality_badge}"
         else:
-            res_line = "Оригинал без сжатия из Медиатеки АТО"
+            res_line = f"Архивный оригинал ({pick['source']})"
 
         caption = (
             f"<b>Вариант #{idx}</b> (оценка {pick['score']}/10)\n"
