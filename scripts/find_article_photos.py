@@ -208,10 +208,40 @@ def format_bank_catalog_for_prompt(bank_rows: list[dict], max_items: int = 120) 
 
 
 # ================= GEMINI API (ДИНАМИЧЕСКИЙ ВЫБОР МОДЕЛИ) =================
+# ================= GEMINI API (ДИНАМИЧЕСКИЙ ВЫБОР И ПЕРЕБОР СВОБОДНЫХ МОДЕЛЕЙ) =================
+
 def discover_gemini_models() -> list[str]:
+    """Запрашивает у Google API все актуальные модели с поддержкой generateContent и сортирует по надёжности."""
     candidates: list[str] = []
     if GEMINI_MODEL:
         candidates.append(GEMINI_MODEL)
+
+    skip_words = (
+        "tts", "audio", "image", "imagen", "veo", "embedding",
+        "aqa", "live", "robotics", "computer-use", "deep-research",
+        "bisect", "1.0", "pro-vision",
+    )
+
+    def _model_rank(name: str) -> tuple[int, str]:
+        low = name.lower()
+        is_preview = any(tag in low for tag in ("preview", "exp", "experimental", "thinking"))
+        is_lite = "lite" in low
+        is_flash = "flash" in low
+        is_pro = "pro" in low
+
+        if low == "gemini-flash-latest":
+            tier = 60
+        elif is_flash and not is_lite and not is_preview:
+            tier = 50  # стабильные производственные Flash-модели
+        elif is_flash and is_lite and not is_preview:
+            tier = 40  # быстрые Flash-Lite (отдельная квота, редко дают 503)
+        elif is_flash and is_preview:
+            tier = 30  # свежие preview/экспериментальные Flash
+        elif low == "gemini-pro-latest" or (is_pro and not is_preview):
+            tier = 20  # стабильные Pro (отдельная квота, отлично работают с Vision)
+        else:
+            tier = 10
+        return (tier, name)
 
     try:
         resp = requests.get(
@@ -219,39 +249,31 @@ def discover_gemini_models() -> list[str]:
             timeout=20,
         )
         if resp.ok:
-            models = resp.json().get("models", [])
-            scored: list[tuple[int, str]] = []
-            for m in models:
-                name = m.get("name", "").replace("models/", "")
+            discovered: list[str] = []
+            for m in resp.json().get("models", []):
+                name = m.get("name", "").replace("models/", "").strip()
                 methods = m.get("supportedGenerationMethods", [])
                 if "generateContent" not in methods:
                     continue
                 low = name.lower()
-                if "flash" not in low:
+                if "gemini-" not in low or any(bad in low for bad in skip_words):
                     continue
-                if any(bad in low for bad in ("tts", "audio", "image", "embedding", "live", "thinking", "lite")):
-                    continue
-                score = 50
-                if "2.5-flash" in low:
-                    score = 100
-                elif "2.0-flash" in low:
-                    score = 90
-                elif "flash-latest" in low:
-                    score = 80
-                if "preview" in low or "exp" in low:
-                    score -= 10
-                scored.append((score, name))
-            scored.sort(key=lambda x: (-x[0], x[1]))
-            for _, name in scored:
+                discovered.append(name)
+
+            discovered.sort(key=_model_rank, reverse=True)
+            for name in discovered:
                 if name not in candidates:
                     candidates.append(name)
+        else:
+            print(f"Предупреждение списка моделей Gemini: HTTP {resp.status_code}")
     except Exception as exc:
         print(f"Предупреждение: не удалось получить список моделей Gemini: {exc}")
 
-    for fallback in ("gemini-2.5-flash", "gemini-flash-latest", "gemini-2.0-flash"):
+    for fallback in ("gemini-flash-latest", "gemini-flash-lite-latest", "gemini-pro-latest"):
         if fallback not in candidates:
             candidates.append(fallback)
-    return candidates[:5]
+
+    return candidates[:15]
 
 
 def parse_json_response(text: str) -> dict:
@@ -276,40 +298,52 @@ def call_gemini(parts: list[dict], temperature: float = 0.25, timeout: int = 180
             "responseMimeType": "application/json",
         },
     }
-    last_error = "Неизвестная ошибка Gemini API"
+
+    tried_errors: list[str] = []
 
     for model_name in models:
         endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
-        for attempt in range(2):
-            try:
-                resp = requests.post(
-                    endpoint,
-                    params={"key": GEMINI_API_KEY},
-                    json=payload,
-                    timeout=timeout,
-                )
-                if resp.status_code == 200:
-                    data = resp.json()
-                    cand = (data.get("candidates") or [{}])[0]
-                    out_parts = cand.get("content", {}).get("parts", [])
-                    out_text = "".join(p.get("text", "") for p in out_parts).strip()
-                    if not out_text:
-                        raise RuntimeError("Gemini вернул пустой ответ")
-                    return parse_json_response(out_text)
-                if resp.status_code in (429, 500, 502, 503, 504):
-                    last_error = f"{model_name} HTTP {resp.status_code}: {resp.text[:200]}"
-                    time.sleep(3 * (attempt + 1))
+        try:
+            resp = requests.post(
+                endpoint,
+                params={"key": GEMINI_API_KEY},
+                json=payload,
+                timeout=timeout,
+            )
+            if resp.status_code == 200:
+                data = resp.json()
+                cand = (data.get("candidates") or [{}])[0]
+                out_parts = cand.get("content", {}).get("parts", [])
+                out_text = "".join(p.get("text", "") for p in out_parts).strip()
+                if not out_text:
+                    tried_errors.append(f"{model_name}: пустой ответ")
+                    print(f"Модель {model_name} вернула пустой ответ, переключаюсь на следующую...")
                     continue
-                last_error = f"{model_name} HTTP {resp.status_code}: {resp.text[:250]}"
-                break
-            except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as exc:
-                last_error = f"{model_name} сеть/таймаут: {exc}"
-                time.sleep(3)
-            except Exception as exc:
-                last_error = f"{model_name} ошибка парсинга: {exc}"
-                break
+                result = parse_json_response(out_text)
+                print(f"Успешный ответ от модели: {model_name}")
+                return result
 
-    raise RuntimeError(f"Не удалось получить JSON от Gemini: {last_error}")
+            if resp.status_code == 400 and "API_KEY_INVALID" in resp.text:
+                raise RuntimeError("Неверный GEMINI_API_KEY в секретах репозитория.")
+
+            short_err = resp.text[:140].replace("\n", " ")
+            tried_errors.append(f"{model_name} (HTTP {resp.status_code})")
+            print(f"Модель {model_name} недоступна/занята (HTTP {resp.status_code}: {short_err}), пробую следующую...")
+            if resp.status_code in (429, 503):
+                time.sleep(2)
+            continue
+
+        except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as exc:
+            tried_errors.append(f"{model_name} (таймаут/сеть)")
+            print(f"Модель {model_name} не ответила вовремя ({exc}), пробую следующую...")
+            continue
+        except json.JSONDecodeError as exc:
+            tried_errors.append(f"{model_name} (невалидный JSON)")
+            print(f"Модель {model_name} вернула некорректный JSON ({exc}), пробую следующую...")
+            continue
+
+    summary = "; ".join(tried_errors[-6:]) if tried_errors else "список моделей пуст"
+    raise RuntimeError(f"Ни одна из {len(models)} проверенных моделей Gemini не ответила: {summary}")
 
 
 # ================= ШАГ 1: ВИЗУАЛЬНЫЙ ПЛАН СТАТЬИ =================
