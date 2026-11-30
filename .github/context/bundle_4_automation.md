@@ -1,5 +1,5 @@
 # КОНТЕКСТ 4 • БОТ, ПРОМПТЫ И GITHUB ACTIONS (АТО • תשפ״ז)
-_Автоматически собрано из ветки `main`: 2026-11-30 13:53 UTC_
+_Автоматически собрано из ветки `main`: 2026-11-30 14:02 UTC_
 
 ---
 
@@ -1699,7 +1699,7 @@ def _round_robin_by_source(items: list[dict], limit: int) -> list[dict]:
     return out
 
 
-def collect_candidates(plan: dict, bank_rows: list[dict] | None = None) -> list[dict]:
+def collect_candidates(plan: dict, bank_rows: list[dict] | None = None, photo_count: int = 4) -> list[dict]:
     seen_urls: set[str] = set()
     drive_pool: list[dict] = []
     chabad_web_pool: list[dict] = []
