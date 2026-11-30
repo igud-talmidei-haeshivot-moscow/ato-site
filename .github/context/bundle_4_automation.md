@@ -1,5 +1,5 @@
 # КОНТЕКСТ 4 • БОТ, ПРОМПТЫ И GITHUB ACTIONS (АТО • תשפ״ז)
-_Автоматически собрано из ветки `main`: 2026-11-30 06:03 UTC_
+_Автоматически собрано из ветки `main`: 2026-11-30 06:07 UTC_
 
 ---
 
@@ -618,7 +618,14 @@ def main() -> int:
         print(f"Генерация черновика: «{art['title']}» ({mode_label})...")
         pdf_bytes = download_pdf_bytes(art["pdf_url"])
         draft = generate_draft_with_gemini(art, occasion, pdf_bytes, mode=mode)
-        send_draft_to_telegram(draft, art)
+        from draft_photo_helper import send_draft_with_photo_to_telegram
+
+        send_draft_with_photo_to_telegram(
+            draft,
+            art,
+            pdf_bytes,
+            fallback_sender=send_draft_to_telegram,
+        )
         print(f"Отправлено в канал черновиков: «{art['title']}» (#article-{art['id']}, режим={mode})")
 
         if should_record:
