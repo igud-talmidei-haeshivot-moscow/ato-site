@@ -1297,7 +1297,7 @@ def curate_candidates_with_vision(
         )
 
     verdict = call_gemini(parts, temperature=0.2, timeout=180)
-rejected_note = (verdict.get("rejected_summary_ru") or "").strip()
+    rejected_note = (verdict.get("rejected_summary_ru") or "").strip()
     if rejected_note:
         plan["_rejected_note"] = rejected_note
         print(f"Причины отсева Vision: {rejected_note}")
