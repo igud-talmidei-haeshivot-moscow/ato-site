@@ -1,5 +1,5 @@
 # КОНТЕКСТ 4 • БОТ, ПРОМПТЫ И GITHUB ACTIONS (АТО • תשפ״ז)
-_Автоматически собрано из ветки `main`: 2026-11-30 07:59 UTC_
+_Автоматически собрано из ветки `main`: 2026-11-30 08:00 UTC_
 
 ---
 
@@ -2591,10 +2591,13 @@ jobs:
           python-version: '3.11'
 
       - name: Install dependencies
-        run: pip install --quiet requests
+        run: |
+          pip install --quiet requests playwright
+          python3 -m playwright install --with-deps chromium
 
       - name: Find and send print-ready photos to Telegram
         env:
+          PYTHONUNBUFFERED: '1'
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
           TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
