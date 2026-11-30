@@ -1,5 +1,5 @@
 # КОНТЕКСТ 4 • БОТ, ПРОМПТЫ И GITHUB ACTIONS (АТО • תשפ״ז)
-_Автоматически собрано из ветки `main`: 2026-11-30 06:07 UTC_
+_Автоматически собрано из ветки `main`: 2026-11-30 06:13 UTC_
 
 ---
 
@@ -1456,6 +1456,7 @@ if __name__ == "__main__":
 
 ```python
 import base64
+import concurrent.futures
 import hashlib
 import html
 import io
@@ -1465,7 +1466,11 @@ import re
 import sys
 from pathlib import Path
 
-import fitz  # PyMuPDF
+try:
+    import pymupdf
+except ImportError:
+    import fitz as pymupdf
+
 import requests
 from PIL import Image, ImageOps
 
@@ -1514,8 +1519,8 @@ def visible_html_len(html_text: str) -> int:
 
 
 # ================= ПРИОРИТЕТ 1: ИЗВЛЕЧЕНИЕ ФОТО ИЗ PDF СТАТЬИ =================
-def extract_pdf_illustrations(pdf_bytes: bytes, max_candidates: int = 6) -> list[dict]:
-    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+def extract_pdf_illustrations(pdf_bytes: bytes, max_candidates: int = 5) -> list[dict]:
+    doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
     total_pages = len(doc)
 
     # Считаем, на скольких страницах встречается каждый xref (отсеиваем шаблонные фоны и логотипы)
@@ -1545,11 +1550,8 @@ def extract_pdf_illustrations(pdf_bytes: bytes, max_candidates: int = 6) -> list
             continue
         seen_xrefs.add(xref)
 
-        # Повторяется на 2+ страницах -> элемент мастер-страницы / колонтитула
         if total_pages >= 2 and len(xref_pages.get(xref, set())) >= 2:
             continue
-
-        # Покрывает почти всю страницу A4 -> фоновая подложка
         if cov > 0.72:
             continue
 
@@ -1566,7 +1568,6 @@ def extract_pdf_illustrations(pdf_bytes: bytes, max_candidates: int = 6) -> list
             continue
 
         ratio = w / max(h, 1)
-        # Отсекаем узкие вертикальные декоративные полосы по краю разворота
         if ratio < 0.55 or ratio > 2.4:
             continue
 
@@ -1638,7 +1639,7 @@ def pick_best_pdf_image_with_vision(title: str, draft: str, candidates: list[dic
             }
         )
 
-    verdict = photo_finder.call_gemini(parts, temperature=0.15, timeout=120)
+    verdict = photo_finder.call_gemini(parts, temperature=0.15, timeout=60)
     sel_num = int(verdict.get("selected_num") or 0)
     score = int(verdict.get("score") or 0)
     print(f"PDF Vision вердикт: selected_num={sel_num}, score={score}, {verdict.get('reason_ru', '')}")
@@ -1648,50 +1649,174 @@ def pick_best_pdf_image_with_vision(title: str, draft: str, candidates: list[dic
     return None
 
 
-# ================= ПРИОРИТЕТ 2: АВТОПОИСК ЧЕРЕЗ FIND_ARTICLE_PHOTOS =================
-def find_fallback_photo_online(article: dict, pdf_bytes: bytes) -> tuple[bytes | None, str]:
+# ================= ПРИОРИТЕТ 2: БЫСТРЫЙ АВТОПОИСК ОДНОЙ ОБЛОЖКИ =================
+def plan_cover_queries_from_draft(title: str, rubric: str, draft: str) -> dict:
+    """Строит точные запросы по уже готовому тексту поста (без повторной отправки тяжёлого PDF)."""
+    prompt = f"""Ты — бильд-редактор Telegram-канала хасидского сообщества учеников ешивы АТО (Москва, Хабад).
+Нужна ОДНА сильная, уместная фотография-обложка к этому посту.
+
+ЗАГОЛОВОК СТАТЬИ: {title}
+РУБРИКА: {rubric or "Авто"}
+ТЕКСТ ПОСТА:
+{draft[:1500]}
+
+ПРАВИЛА:
+1. Пиши запросы СТРОГО НА АНГЛИЙСКОМ ЯЗЫКЕ (2–5 конкретных слов).
+2. В `wikimedia_queries` дай 2 точных запроса для исторических мест, личностей Хабада, 770, книг, свитков (пример: "770 Eastern Parkway Brooklyn", "Peter and Paul Fortress Saint Petersburg", "Tanya Chabad book").
+3. В `stock_queries` дай 2 предметных атмосферных запроса без абстракций (пример: "open antique book warm light", "shabbat candles glowing dark").
+4. Избегай тем с чужой религиозной символикой или офисными стоками.
+
+Верни строго JSON:
+{{
+  "wikimedia_queries": ["query 1", "query 2"],
+  "stock_queries": ["query 1", "query 2"],
+  "bank_keywords": ["ключевое слово 1", "ключевое слово 2"]
+}}"""
+    return photo_finder.call_gemini([{"text": prompt}], temperature=0.3, timeout=45)
+
+
+def collect_fast_cover_candidates(queries: dict, max_candidates: int = 6) -> list[dict]:
+    pool: list[dict] = []
+    seen_urls: set[str] = set()
+
+    def add_items(items: list[dict]) -> None:
+        for item in items:
+            key = item["full_url"].split("?")[0]
+            if key in seen_urls:
+                continue
+            seen_urls.add(key)
+            pool.append(item)
+
+    bank_kw = queries.get("bank_keywords") or []
+    wiki_qs = (queries.get("wikimedia_queries") or [])[:2]
+    stock_qs = (queries.get("stock_queries") or [])[:2]
+
+    # Параллельный опрос быстрых источников (Photo Bank + Wikimedia + Pexels)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=5) as ex:
+        futures = []
+        if bank_kw and photo_finder.PHOTO_BANK_CSV_URL:
+            futures.append(ex.submit(photo_finder.search_photo_bank, bank_kw, 1))
+        for q in wiki_qs:
+            futures.append(ex.submit(photo_finder.search_wikimedia, q, 1, 4))
+        if photo_finder.PEXELS_API_KEY:
+            for q in stock_qs:
+                futures.append(ex.submit(photo_finder.search_pexels, q, 1, 3))
+
+        for fut in concurrent.futures.as_completed(futures):
+            try:
+                add_items(fut.result())
+            except Exception as exc:
+                print(f"Предупреждение при поиске: {exc}")
+
+    # Openverse подключаем только если быстрые источники дали меньше 3 кандидатов
+    if len(pool) < 3 and stock_qs:
+        try:
+            add_items(photo_finder.search_openverse(stock_qs[0], 1, limit=4))
+        except Exception as exc:
+            print(f"Предупреждение Openverse: {exc}")
+
+    pool.sort(key=lambda x: (-x.get("priority", 1), -(x.get("width", 0) * x.get("height", 0))))
+    return pool[:max_candidates]
+
+
+def download_candidate_thumb(cand: dict) -> tuple[dict, bytes, str] | None:
+    try:
+        img_bytes, mime = photo_finder.fetch_image_bytes(
+            cand["thumb_url"],
+            max_bytes=4 * 1024 * 1024,
+            timeout=8,
+        )
+        return cand, img_bytes, mime
+    except Exception as exc:
+        print(f"Пропуск превью ({cand['source']}): {exc}")
+        return None
+
+
+def find_fallback_photo_online(article: dict, draft: str) -> tuple[bytes | None, str]:
     title = article.get("title", "")
     rubric = article.get("rubric", "")
 
-    print("В PDF нет подходящих иллюстраций — запускаю автоподбор через find_article_photos.py...")
-    plan = photo_finder.plan_visuals_with_gemini(
-        title=title,
-        rubric=rubric,
-        text_content="",
-        pdf_bytes=pdf_bytes,
-        photo_count=2,
-    )
-    candidates = photo_finder.collect_candidates(plan)
+    print("1/3. Подбираю поисковые запросы по тексту черновика...")
+    queries = plan_cover_queries_from_draft(title, rubric, draft)
+
+    print("2/3. Параллельный поиск кандидатов...")
+    candidates = collect_fast_cover_candidates(queries, max_candidates=6)
+    print(f"Найдено кандидатов: {len(candidates)}")
     if not candidates:
         return None, ""
 
-    picks = photo_finder.curate_candidates_with_vision(
-        title=title,
-        rubric=rubric,
-        plan=plan,
-        candidates=candidates,
-        photo_count=2,
-    )
-    if not picks:
+    # Параллельная загрузка превью (до 8 сек на всё вместо 1–2 минут)
+    loaded: list[tuple[dict, bytes, str]] = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
+        for res in ex.map(download_candidate_thumb, candidates):
+            if res is not None:
+                loaded.append(res)
+
+    if not loaded:
         return None, ""
 
-    picks.sort(key=lambda x: -int(x.get("score") or 0))
-    for pick in picks:
-        for url_try in (pick.get("full_url", ""), pick.get("thumb_url", "")):
-            if not url_try:
-                continue
-            try:
-                raw_bytes, _ = photo_finder.fetch_image_bytes(
-                    url_try,
-                    max_bytes=16 * 1024 * 1024,
-                    timeout=30,
-                )
-                jpeg_bytes, _, _ = normalize_image_for_telegram(raw_bytes)
-                return jpeg_bytes, pick.get("source", "внешний источник")
-            except Exception as exc:
-                print(f"Не удалось скачать кандидата ({url_try}): {exc}")
+    print(f"3/3. Gemini Vision оценивает {len(loaded)} превью...")
+    prompt = f"""Ты — строгий бильд-редактор Telegram-канала хасидского сообщества учеников ешивы АТО (Москва, Хабад).
+Выбери ОДНО лучшее фото-обложку к посту «{title}».
 
-    return None, ""
+ТЕКСТ ПОСТА:
+{draft[:1200]}
+
+ЖЁСТКИЙ ЧЕК-ЛИСТ ОТСЕВА (отклоняй без жалости):
+1. Любая нееврейская религиозная символика (кресты, церкви, иконы, статуи, ёлки).
+2. Нескромные изображения (строго стандарты цниюта хасидской ешивы).
+3. Водяные знаки, логотипы стоков, крупный посторонний текст, дешёвые офисные стоки.
+4. Искажённый иврит или кадры мимо темы поста.
+
+Верни строго JSON:
+{{
+  "selected_num": 1,
+  "score": 9,
+  "reason_ru": "Коротко почему кадр подходит"
+}}
+Если ни один кадр не тянет на 7+ из 10, верни "selected_num": 0."""
+
+    parts: list[dict] = [{"text": prompt}]
+    for idx, (cand, img_bytes, mime) in enumerate(loaded, 1):
+        res_str = f"{cand['width']}×{cand['height']} px" if cand.get("width") else "размер не указан"
+        parts.append(
+            {
+                "text": f"\n--- КАНДИДАТ #{idx} ({cand['source']}, {res_str}) ---\nНазвание: {cand['title']}"
+            }
+        )
+        parts.append(
+            {
+                "inline_data": {
+                    "mime_type": mime,
+                    "data": base64.b64encode(img_bytes).decode("ascii"),
+                }
+            }
+        )
+
+    verdict = photo_finder.call_gemini(parts, temperature=0.15, timeout=60)
+    sel_num = int(verdict.get("selected_num") or 0)
+    score = int(verdict.get("score") or 0)
+    print(f"Online Vision вердикт: selected_num={sel_num}, score={score}, {verdict.get('reason_ru', '')}")
+
+    if not (1 <= sel_num <= len(loaded) and score >= 7):
+        return None, ""
+
+    chosen_cand, thumb_bytes, _ = loaded[sel_num - 1]
+    source_name = chosen_cand.get("source", "внешний источник")
+
+    # Пробуем скачать оригинал быстро (до 15 сек); если не успел — сразу берём уже скачанное превью (800 px достаточно для TG)
+    try:
+        full_bytes, _ = photo_finder.fetch_image_bytes(
+            chosen_cand["full_url"],
+            max_bytes=12 * 1024 * 1024,
+            timeout=15,
+        )
+        jpeg_bytes, _, _ = normalize_image_for_telegram(full_bytes)
+        return jpeg_bytes, source_name
+    except Exception as exc:
+        print(f"Оригинал недоступен/тяжёлый ({exc}), использую превью...")
+        jpeg_bytes, _, _ = normalize_image_for_telegram(thumb_bytes)
+        return jpeg_bytes, source_name
 
 
 # ================= ПОДБОР + ОТПРАВКА ЧЕРНОВИКА С ФОТО =================
@@ -1707,7 +1832,7 @@ def select_cover_photo_for_draft(article: dict, draft: str, pdf_bytes: bytes) ->
         print(f"Предупреждение при разборе изображений PDF: {exc}")
 
     try:
-        return find_fallback_photo_online(article, pdf_bytes)
+        return find_fallback_photo_online(article, draft)
     except Exception as exc:
         print(f"Предупреждение при внешнем подборе фото: {exc}")
         return None, ""
@@ -1734,7 +1859,7 @@ def tg_send_photo(photo_bytes: bytes, caption: str, reply_markup: str | None = N
         f"https://api.telegram.org/bot{TG_BOT_TOKEN}/sendPhoto",
         data=data,
         files={"photo": ("ato_cover.jpg", photo_bytes, "image/jpeg")},
-        timeout=60,
+        timeout=45,
     )
     if not resp.ok:
         raise RuntimeError(f"Telegram sendPhoto HTTP {resp.status_code}: {resp.text[:300]}")
@@ -1746,7 +1871,7 @@ def send_draft_with_photo_to_telegram(
     pdf_bytes: bytes,
     fallback_sender,
 ) -> None:
-    """Подбирает фото (PDF -> автопоиск) и отправляет черновик с обложкой в Telegram."""
+    """Подбирает фото (PDF -> быстрый автопоиск) и отправляет черновик с обложкой в Telegram."""
     photo_bytes, photo_source = select_cover_photo_for_draft(article, draft, pdf_bytes)
 
     if not photo_bytes:
@@ -1757,7 +1882,6 @@ def send_draft_with_photo_to_telegram(
     print(f"Выбрана обложка для черновика ({photo_source}, {len(photo_bytes) // 1024} КБ).")
     reply_markup = build_article_reply_markup(article)
 
-    # Если текст помещается в лимит подписи Telegram (1024 симв.) — шлём одним готовым постом
     if visible_html_len(draft) <= 1020:
         try:
             tg_send_photo(photo_bytes, caption=draft, reply_markup=reply_markup)
@@ -1765,7 +1889,6 @@ def send_draft_with_photo_to_telegram(
         except Exception as exc:
             print(f"sendPhoto с полным текстом не прошёл ({exc}), отправляю раздельно...")
 
-    # Если текст длиннее 1020 симв. — отправляем фото + сразу под ним полный черновик с кнопками
     try:
         safe_title = html.escape(article.get("title", "Статья АТО"))
         short_caption = (
