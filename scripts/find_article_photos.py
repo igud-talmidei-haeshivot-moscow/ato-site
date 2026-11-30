@@ -1046,7 +1046,7 @@ def _round_robin_by_source(items: list[dict], limit: int) -> list[dict]:
     return out
 
 
-def collect_candidates(plan: dict, bank_rows: list[dict] | None = None) -> list[dict]:
+def collect_candidates(plan: dict, bank_rows: list[dict] | None = None, photo_count: int = 4) -> list[dict]:
     seen_urls: set[str] = set()
     drive_pool: list[dict] = []
     chabad_web_pool: list[dict] = []
