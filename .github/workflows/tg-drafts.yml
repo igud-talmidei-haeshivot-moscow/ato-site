@@ -51,6 +51,7 @@ jobs:
           TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
           PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
           PHOTO_BANK_CSV_URL: ${{ secrets.PHOTO_BANK_CSV_URL }}
+          TG_COVERS_CSV_URL: ${{ secrets.TG_COVERS_CSV_URL }}
           ARTICLE_QUERY: ${{ github.event.inputs.article_query }}
           POST_MODE: ${{ github.event.inputs.post_mode }}
           FORCE_RESEND: ${{ github.event.inputs.force_resend }}
