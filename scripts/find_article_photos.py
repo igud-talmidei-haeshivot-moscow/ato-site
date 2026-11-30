@@ -1264,7 +1264,7 @@ def find_best_photos_for_article(
     plan = plan_visuals_with_gemini(title, rubric, text_content, pdf_bytes, photo_count, bank_rows=bank_rows)
 
     print("2/3. Поиск кандидатов по всем хабадским и внешним архивам...")
-candidates = collect_candidates(plan, bank_rows=bank_rows, photo_count=photo_count)
+    candidates = collect_candidates(plan, bank_rows=bank_rows, photo_count=photo_count)
     print(f"Найдено уникальных кандидатов для проверки: {len(candidates)}")
 
     print("3/3. Gemini Vision проверяет кандидатов по редакционному фильтру...")
