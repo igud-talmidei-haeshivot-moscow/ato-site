@@ -1,5 +1,5 @@
 # КОНТЕКСТ 4 • БОТ, ПРОМПТЫ И GITHUB ACTIONS (АТО • תשפ״ז)
-_Автоматически собрано из ветки `main`: 2026-11-30 15:09 UTC_
+_Автоматически собрано из ветки `main`: 2026-11-30 15:21 UTC_
 
 ---
 
@@ -1293,8 +1293,9 @@ def search_mediawiki_archive(
     except Exception as exc:
         print(f"Предупреждение {source_label} NS6 ({query}): {exc}")
 
-# 2. Для Chabadpedia — дополнительно достаём иллюстрации со страниц найденных статей (namespace 0)
-    if is_chabad_archive and len(results) < limit:
+# 2. Для Chabadpedia — ВСЕГДА достаём фото со страниц статей (namespace 0) и ставим их выше сканов из NS6
+    if is_chabad_archive:
+        article_results: list[dict] = []
         try:
             resp_art = requests.get(
                 api_url,
@@ -1320,15 +1321,16 @@ def search_mediawiki_archive(
                         if ft and ft.lower().endswith((".jpg", ".jpeg", ".png")):
                             if ft not in embedded_files:
                                 embedded_files.append(ft)
-                results.extend(
-                    _fetch_mediawiki_file_infos(
-                        api_url, source_label, embedded_files[:20], slot_id, min_width, min_height, True
-                    )
+                article_results = _fetch_mediawiki_file_infos(
+                    api_url, source_label, embedded_files[:20], slot_id, min_width, min_height, True
                 )
         except Exception as exc:
             print(f"Предупреждение {source_label} NS0 ({query}): {exc}")
 
-    return results[:limit]
+        seen_article_urls = {it["full_url"] for it in article_results}
+        results = article_results + [it for it in results if it["full_url"] not in seen_article_urls]
+
+    return results[: max(limit, 8)]
 
 
 def search_chabadpedia_he(query: str, slot_id: int, limit: int = 5) -> list[dict]:
@@ -1456,48 +1458,45 @@ def _search_chabad_org_http(query: str) -> list[dict]:
 
 
 def _extract_images_from_browser_page(page) -> list[dict]:
-    """Собирает как теги <img>, так и карточки с CSS background-image."""
+    """Собирает только крупные фото (теги <img> и карточки background-image), отсекая мелкие UI-иконки."""
     return page.evaluate(
         """() => {
-          const out = [];
-          const seen = new Set();
+            const out = [];
+            const seen = new Set();
+            const pushItem = (rawUrl, caption, pageUrl) => {
+                if (!rawUrl || rawUrl.startsWith('data:')) return;
+                const low = rawUrl.toLowerCase();
+                if (low.includes('logo') || low.includes('icon') || low.includes('avatar') || low.includes('spinner') || low.endsWith('.svg')) return;
+                if (seen.has(rawUrl)) return;
+                seen.add(rawUrl);
+                out.push({
+                    raw_url: rawUrl,
+                    title: (caption || '').trim().slice(0, 140),
+                    page_url: pageUrl || window.location.href
+                });
+            };
 
-          const pushItem = (rawUrl, caption, pageUrl) => {
-            if (!rawUrl || rawUrl.startsWith('data:')) return;
-            const low = rawUrl.toLowerCase();
-            if (low.includes('logo') || low.includes('icon') || low.includes('avatar') || low.includes('sprite') || low.includes('favicon')) return;
-            if (seen.has(rawUrl)) return;
-            seen.add(rawUrl);
-            out.push({
-              raw_url: rawUrl,
-              title: (caption || '').replace(/\\s+/g, ' ').trim().slice(0, 140),
-              page_url: pageUrl || window.location.href
-            });
-          };
+            for (const img of document.querySelectorAll('img')) {
+                const nw = img.naturalWidth || img.width || 0;
+                const nh = img.naturalHeight || img.height || 0;
+                if ((nw > 0 && nw < 280) || (nh > 0 && nh < 200)) continue;
+                const src = img.currentSrc || img.getAttribute('src') || img.getAttribute('data-src') || '';
+                const linkEl = img.closest('a');
+                const cap = img.alt || img.title || (linkEl ? linkEl.innerText : '');
+                pushItem(src, cap, linkEl ? linkEl.href : window.location.href);
+            }
 
-          for (const img of Array.from(document.querySelectorAll('img'))) {
-            const src = img.currentSrc || img.src || img.getAttribute('data-src') || '';
-            const rect = img.getBoundingClientRect();
-            const w = img.naturalWidth || rect.width || 0;
-            const h = img.naturalHeight || rect.height || 0;
-            if (w < 140 || h < 100) continue;
-            const linkEl = img.closest('a');
-            const cardEl = img.closest('figure, article, [class*="card" i], [class*="photo" i], [class*="item" i], [class*="grid" i] > div');
-            const caption = img.alt || (cardEl ? cardEl.innerText : '') || '';
-            pushItem(src, caption, linkEl ? linkEl.href : window.location.href);
-          }
-
-          for (const el of Array.from(document.querySelectorAll('div, a, figure'))) {
-            const rect = el.getBoundingClientRect();
-            if (rect.width < 150 || rect.height < 110) continue;
-            const bg = window.getComputedStyle(el).backgroundImage || '';
-            const m = bg.match(/url\\(["']?(https?:\\/\\/[^"')]+)["']?\\)/i);
-            if (!m) continue;
-            const linkEl = el.tagName === 'A' ? el : el.closest('a');
-            pushItem(m[1], el.innerText || '', linkEl ? linkEl.href : window.location.href);
-          }
-
-          return out;
+            for (const el of document.querySelectorAll('[style*="background-image"]')) {
+                const rect = el.getBoundingClientRect();
+                if (rect.width > 0 && rect.width < 220) continue;
+                const bg = el.style.backgroundImage || '';
+                const m = bg.match(/url\\(["']?([^"')]+)["']?\\)/i);
+                if (m) {
+                    const linkEl = el.closest('a');
+                    pushItem(m[1], el.innerText || '', linkEl ? linkEl.href : window.location.href);
+                }
+            }
+            return out;
         }"""
     )
 
@@ -1893,15 +1892,14 @@ def curate_candidates_with_vision(
 ПРИОРИТЕТ РАЗНООБРАЗИЯ И АРХИВОВ:
 Кандидаты с сайтов «Chabadpedia», «RebbeDrive», «JEM Living Archive», «Chabad.org» и из «Медиатека АТО» — это хасидские фотоархивы. Выбирай кадры с максимальным историческим и смысловым попаданием в статью, причём бери РАЗНООБРАЗНЫЕ фотографии с разных источников (не ограничивайся только «Медиатека АТО», если на сайтах есть отличные редкие кадры по теме!).
 
-ЖЁСТКИЙ ЧЕК-ЛИСТ ОТСЕВА (ОТКЛОНЯЙ БЕЗ ЖАЛОСТИ):
-1. Любая нееврейская религиозная символика: кресты, церкви, иконы, статуи, мечети, буддийские символы, рождественские ёлки.
-2. Нескромные изображения — строго стандарты цниюта хасидской ешивы.
-3. Водяные знаки коммерческих стоков (Shutterstock, Getty, iStock, Alamy, Depositphotos) или крупный водяной знак поверх лица/центра фото, крупный посторонний текст, мемы, коллажи, грязные сканы, обрезанные головы. ПРИМЕЧАНИЕ: маленькая угловая архивная отметка «JEM» или «RebbeDrive» в углу кадра ДОПУСТИМА и НЕ является причиной для отклонения.
-5. Искажённый ивритский текст или ошибки в святых предметах.
+ЧЕК-ЛИСТ ОТСЕВА (ОТКЛОНЯЙ ТОЛЬКО РЕАЛЬНЫЙ БРАК):
+1. Нескромные изображения (строго соблюдай стандарты цниюта хасидской ешивы).
+2. Водяные знаки коммерческих стоков (Shutterstock, Getty, iStock, Alamy, Depositphotos) или крупный текст поверх центра фото. Угловая архивная метка «JEM» или «RebbeDrive» в углу кадра ДОПУСТИМА.
+3. Газетные вырезки и страницы сплошного мелкого текста без сюжетной фотографии, размытые/пиксельные кадры, обрезанные головы.
+4. Искажённый ивритский текст или грубые ошибки в святых предметах.
 
 ЗАДАЧА:
-Выбери до {photo_count} ЛУЧШИХ и РАЗНООБРАЗНЫХ фотографий (желательно закрыть разные слоты статьи и не брать два одинаковых кадра).
-Если достойных кадров меньше {photo_count} — верни только хорошие (оценка 7–10).
+Подбери {photo_count} ЛУЧШИХ и РАЗНООБРАЗНЫХ фотографий для вёрстки статьи (старайся закрыть все {photo_count} мест, комбинируя прямые исторические кадры 8–10 баллов и сильные атмосферные/тематические фото из хабадских архивов на 6–7 баллов — например, библиотеку сфарим, 770, фарбренген, изучение Торы, исторические снимки Ребе).
 
 Верни строго JSON:
 {{
@@ -1912,7 +1910,8 @@ def curate_candidates_with_vision(
       "score": 9,
       "placement_ru": "Куда поставить в статье",
       "caption_ru": "Готовая аккуратная журнальная подпись на русском",
-      "why_ru": "1 короткое предложение, почему кадр сильный и подходит"
+      "why_ru": "1 короткое предложение, почем
+      у кадр сильный и подходит"
     }}
   ],
   "rejected_summary_ru": "Кратко (1 строка), почему отсеяны остальные"
@@ -1951,8 +1950,9 @@ def curate_candidates_with_vision(
         )
 
     verdict = call_gemini(parts, temperature=0.2, timeout=180)
-    rejected_note = (verdict.get("rejected_summary_ru") or "").strip()
+rejected_note = (verdict.get("rejected_summary_ru") or "").strip()
     if rejected_note:
+        plan["_rejected_note"] = rejected_note
         print(f"Причины отсева Vision: {rejected_note}")
     picks: list[dict] = []
     used_nums: set[int] = set()
@@ -2035,11 +2035,11 @@ def send_results_to_telegram(title: str, rubric: str, plan: dict, picks: list[di
     ]
     if safe_summary:
         header_lines.append(f"\n{safe_summary}")
-    if stats:
+   if stats:
         stats_str = ", ".join(f"{html.escape(k)} ({v})" for k, v in stats.items())
         header_lines.append(f"\n🔎 <b>Проверено кандидатов:</b> {stats_str}")
-    if abstract_note:
-        header_lines.append(f"\n💡 <b>Совет арт-директора:</b> {html.escape(abstract_note)}")
+    if plan.get("_rejected_note"):
+        header_lines.append(f"🧹 <b>Отсеяно Vision:</b> {html.escape(plan['_rejected_note'])}")
 
     if not picks:
         header_lines.append(
