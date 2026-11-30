@@ -14,7 +14,7 @@ import requests
 
 # ================= КОНФИГУРАЦИЯ =================
 USER_AGENT = (
-    "ATO-PhotoFinder/1.2 "
+    "ATO-PhotoFinder/1.3 "
     "(https://igud-talmidei-haeshivot-moscow.github.io/ato-site/; contact: @ATO_Moscow)"
 )
 
@@ -341,12 +341,13 @@ def plan_visuals_with_gemini(
 - Рубрика: {rubric or "Авто"}
 {bank_section}
 ПРАВИЛА СОСТАВЛЕНИЯ ЗАПРОСОВ:
-1. Пиши внешние поисковые запросы (`rebbedrive_queries`, `wikimedia_queries`, `stock_queries`) СТРОГО НА АНГЛИЙСКОМ ЯЗЫКЕ (2–4 слова, максимально конкретные).
-2. В `rebbedrive_queries` дай 1–2 точных запроса для фотоархива Хабада RebbeDrive (например: "19 Kislev", "Farbrengen", "770", "Sukkos", "Chanukah", "Dollars", "Tanya", "Yeshiva", "Simchas Torah", "5750"). Если статья не связана с Ребе/Хабадом напрямую, всё равно укажи близкий хасидский сюжет (например, "Farbrengen" или "Study").
-3. В `wikimedia_queries` дай 1–2 запроса для исторических мест, предыдущих Ребе, старинных книг и свитков.
-4. В `stock_queries` дай 1–2 предметных атмосферных запроса без абстракций (пример: "open antique book warm light", "shabbat candles glowing dark").
-5. В `bank_keywords` пиши короткие ключевые слова НА РУССКОМ (например: "Ребе", "Раяц", "770", "развороты"), а в `bank_row_ids` — номера подходящих файлов из каталога Медиатеки выше.
-6. Подготовь ровно {slot_count} визуальных слота в тексте.
+1. В `chabadpedia_he_queries` дай 1–2 точных запроса НА ИВРИТЕ для энциклопедии Chabadpedia (например: "הרבי מליובאוויטש", "הרבי הריי\"צ", "הרבי הרש\"ב", "יט כסלו", "770", "תומכי תמימים", "התוועדות").
+2. В `chabadpedia_en_queries` дай 1–2 точных запроса НА АНГЛИЙСКОМ для Chabadpedia (например: "Rebbe", "19 Kislev", "770", "Rebbe Rashab", "Farbrengen").
+3. В `rebbedrive_queries` дай 1–2 запроса НА АНГЛИЙСКОМ (2–3 слова) для фотоархивов RebbeDrive, JEM Living Archive и Chabad.org (например: "19 Kislev", "Farbrengen", "770", "Dollars", "Sukkos", "Chanukah", "Tanya", "Yeshiva", "Simchas Torah").
+4. В `wikimedia_queries` дай 1–2 запроса НА АНГЛИЙСКОМ для исторических мест, предыдущих Ребе, старинных книг и свитков.
+5. В `stock_queries` дай 1–2 предметных атмосферных запроса НА АНГЛИЙСКОМ без абстракций (пример: "open antique book warm light", "shabbat candles glowing dark").
+6. В `bank_keywords` пиши короткие ключевые слова НА РУССКОМ (например: "Ребе", "Раяц", "770", "развороты"), а в `bank_row_ids` — номера подходящих файлов из каталога Медиатеки выше.
+7. Подготовь ровно {slot_count} визуальных слота в тексте.
 
 Верни строго JSON такого формата:
 {{
@@ -360,6 +361,8 @@ def plan_visuals_with_gemini(
       "caption_ru": "Готовая журнальная подпись под фото на русском (без кавычек вокруг)",
       "bank_row_ids": [1, 2],
       "bank_keywords": ["Ребе", "развороты"],
+      "chabadpedia_he_queries": ["הרבי מליובאוויטש", "יט כסלו"],
+      "chabadpedia_en_queries": ["19 Kislev", "770"],
       "rebbedrive_queries": ["19 Kislev", "Farbrengen"],
       "wikimedia_queries": ["exact english query 1"],
       "stock_queries": ["atmospheric english query 1"]
@@ -423,7 +426,7 @@ def search_photo_bank(
             continue
         if r_id in by_id and r_id not in used_ids:
             used_ids.add(r_id)
-            picked.append(_bank_item_to_candidate(by_id[r_id], slot_id, priority=15))
+            picked.append(_bank_item_to_candidate(by_id[r_id], slot_id, priority=16))
 
     tokens: list[str] = []
     for kw in keywords or []:
@@ -449,231 +452,22 @@ def search_photo_bank(
 
     for score, item in scored[:4]:
         used_ids.add(item["row_id"])
-        picked.append(_bank_item_to_candidate(item, slot_id, priority=12 + min(score, 3)))
+        picked.append(_bank_item_to_candidate(item, slot_id, priority=13 + min(score, 3)))
 
     return picked[:5]
 
 
-# ================= ПОИСК ПО REBBEDRIVE.COM/PHOTOS =================
-def _walk_json_for_images(node, out: list[dict], depth: int = 0) -> None:
-    if depth > 12 or len(out) >= 40:
-        return
-    if isinstance(node, dict):
-        img_url = ""
-        title = ""
-        page_url = ""
-        for k, v in node.items():
-            kl = str(k).lower()
-            if isinstance(v, str):
-                if any(ext in v.lower() for ext in (".jpg", ".jpeg", ".png", ".webp", "googleusercontent.com", "rebbedrive")):
-                    if v.startswith("http") or v.startswith("/"):
-                        if "logo" not in v.lower() and "icon" not in v.lower():
-                            if not img_url or "large" in kl or "full" in kl or "original" in kl or "src" in kl:
-                                img_url = v
-                if kl in ("title", "caption", "name", "description", "alt", "event") and 2 <= len(v.strip()) <= 180:
-                    if not title:
-                        title = v.strip()
-                if kl in ("url", "link", "href", "slug", "path") and ("/photo" in v.lower() or "drive.google" in v.lower()):
-                    page_url = v.strip()
-            elif isinstance(v, (dict, list)):
-                _walk_json_for_images(v, out, depth + 1)
-
-        if img_url:
-            out.append({"raw_url": img_url, "title": title, "page_url": page_url})
-    elif isinstance(node, list):
-        for item in node:
-            _walk_json_for_images(item, out, depth + 1)
-
-
-def _search_rebbedrive_http(query: str) -> list[dict]:
-    """Быстрый поиск по RebbeDrive через HTTP + __NEXT_DATA__ / HTML."""
-    found: list[dict] = []
-    urls_to_try = [
-        f"https://www.rebbedrive.com/photos?q={quote_plus(query)}",
-        f"https://www.rebbedrive.com/photos?search={quote_plus(query)}",
-    ]
-    for target_url in urls_to_try:
-        try:
-            resp = requests.get(target_url, headers={"User-Agent": USER_AGENT}, timeout=15, allow_redirects=True)
-            if not resp.ok:
-                continue
-            html_text = resp.text
-
-            # 1. Пробуем распарсить JSON состояние страницы (Next.js __NEXT_DATA__)
-            next_match = re.search(
-                r'<script[^>]*id="__NEXT_DATA__"[^>]*>([\s\S]*?)</script>',
-                html_text,
-                flags=re.IGNORECASE,
-            )
-            if next_match:
-                try:
-                    data_tree = json.loads(next_match.group(1))
-                    _walk_json_for_images(data_tree, found)
-                except Exception:
-                    pass
-
-            # 2. Ищем прямые ссылки на картинки / Google Drive в HTML
-            for m in re.finditer(
-                r'https?://(?:lh3\.googleusercontent\.com/d/[a-zA-Z0-9_-]+(?:=[a-zA-Z0-9_-]+)?|[^"\'\s<>]+\.(?:jpg|jpeg|png|webp))',
-                html_text,
-                flags=re.IGNORECASE,
-            ):
-                u = m.group(0)
-                if any(bad in u.lower() for bad in ("logo", "icon", "favicon", "avatar", "sprite", "og-image")):
-                    continue
-                found.append({"raw_url": u, "title": query, "page_url": target_url})
-
-            if found:
-                break
-        except Exception as exc:
-            print(f"RebbeDrive HTTP ({query}): {exc}")
-
-    return found
-
-
-def search_rebbedrive_batch(slot_queries: list[tuple[int, str]], per_query_limit: int = 4) -> list[dict]:
-    """Ищет фото на rebbedrive.com/photos по списку (slot_id, query): сначала HTTP, затем headless Chromium."""
-    if not slot_queries:
-        return []
-
-    raw_hits: list[tuple[int, str, dict]] = []
-    seen_urls: set[str] = set()
-
-    def register_hit(slot_id: int, query: str, item: dict) -> None:
-        raw_u = urljoin("https://www.rebbedrive.com", item.get("raw_url") or "")
-        if not raw_u.startswith("http"):
-            return
-        thumb_u, full_u = upgrade_image_urls(raw_u)
-        dedup_key = full_u.split("?")[0].split("=")[0]
-        if dedup_key in seen_urls:
-            return
-        seen_urls.add(dedup_key)
-        page_u = urljoin("https://www.rebbedrive.com", item.get("page_url") or f"/photos?q={quote_plus(query)}")
-        raw_hits.append(
-            (
-                slot_id,
-                query,
-                {
-                    "title": (item.get("title") or query)[:140],
-                    "thumb_url": thumb_u,
-                    "full_url": full_u,
-                    "page_url": page_u,
-                },
-            )
-        )
-
-    # Этап 1: быстрый HTTP-поиск
-    for slot_id, q in slot_queries:
-        items = _search_rebbedrive_http(q)
-        for it in items[:per_query_limit]:
-            register_hit(slot_id, q, it)
-
-    # Этап 2: если страница рендерится на клиенте через JS — запускаем headless Chromium
-    if len(raw_hits) < 2:
-        try:
-            from playwright.sync_api import sync_playwright
-
-            with sync_playwright() as p:
-                browser = p.chromium.launch(headless=True)
-                context = browser.new_context(
-                    user_agent=USER_AGENT,
-                    viewport={"width": 1440, "height": 1000},
-                )
-                page = context.new_page()
-
-                for slot_id, q in slot_queries:
-                    try:
-                        search_url = f"https://www.rebbedrive.com/photos?q={quote_plus(q)}"
-                        page.goto(search_url, wait_until="networkidle", timeout=25000)
-                        page.wait_for_timeout(1500)
-
-                        # Если на странице есть поле поиска — дополнительно вводим запрос в него
-                        search_input = page.locator(
-                            'input[type="search"], input[placeholder*="Search" i], input[placeholder*="Поиск" i], input[type="text"]'
-                        ).first
-                        if search_input.count() > 0:
-                            try:
-                                search_input.fill(q)
-                                search_input.press("Enter")
-                                page.wait_for_timeout(2200)
-                            except Exception:
-                                pass
-
-                        # Небольшая прокрутка для подгрузки lazy-load карточек
-                        page.evaluate("window.scrollBy(0, 1200)")
-                        page.wait_for_timeout(1000)
-
-                        extracted = page.evaluate(
-                            """() => {
-                              const out = [];
-                              const imgs = Array.from(document.querySelectorAll('img'));
-                              for (const img of imgs) {
-                                const src = img.currentSrc || img.src || img.getAttribute('data-src') || '';
-                                if (!src || src.startsWith('data:')) continue;
-                                const rect = img.getBoundingClientRect();
-                                const w = img.naturalWidth || rect.width || 0;
-                                const h = img.naturalHeight || rect.height || 0;
-                                if (w < 160 || h < 120) continue;
-                                const low = src.toLowerCase();
-                                if (low.includes('logo') || low.includes('icon') || low.includes('avatar')) continue;
-
-                                const linkEl = img.closest('a');
-                                const cardEl = img.closest('figure, article, [class*="card" i], [class*="photo" i], [class*="item" i], div');
-                                const caption = (
-                                  img.alt ||
-                                  (cardEl ? cardEl.innerText : '') ||
-                                  ''
-                                ).replace(/\\s+/g, ' ').trim().slice(0, 140);
-
-                                out.push({
-                                  raw_url: src,
-                                  title: caption,
-                                  page_url: linkEl ? linkEl.href : window.location.href
-                                });
-                              }
-                              return out;
-                            }"""
-                        )
-                        added_for_q = 0
-                        for it in extracted:
-                            before = len(raw_hits)
-                            register_hit(slot_id, q, it)
-                            if len(raw_hits) > before:
-                                added_for_q += 1
-                            if added_for_q >= per_query_limit:
-                                break
-                    except Exception as exc:
-                        print(f"RebbeDrive Playwright ({q}): {exc}")
-
-                browser.close()
-        except ImportError:
-            print("Playwright не установлен — использую только HTTP-поиск по RebbeDrive.")
-        except Exception as exc:
-            print(f"Предупреждение RebbeDrive browser: {exc}")
-
-    results: list[dict] = []
-    for slot_id, q, data in raw_hits:
-        results.append(
-            {
-                "source": "RebbeDrive",
-                "is_own_bank": True,
-                "slot_id": slot_id,
-                "title": data["title"] or f"RebbeDrive: {q}",
-                "thumb_url": data["thumb_url"],
-                "full_url": data["full_url"],
-                "page_url": data["page_url"],
-                "width": 0,
-                "height": 0,
-                "license": "RebbeDrive Archive",
-                "priority": 11,
-            }
-        )
-    print(f"Найдено кандидатов на RebbeDrive: {len(results)}")
-    return results
-
-
-def search_wikimedia(query: str, slot_id: int, limit: int = 5) -> list[dict]:
-    """Бесплатный поиск по Wikimedia Commons без API-ключа."""
+# ================= MEDIAWIKI-АРХИВЫ: CHABADPEDIA (HE/EN) И WIKIMEDIA =================
+def search_mediawiki_archive(
+    api_url: str,
+    source_label: str,
+    query: str,
+    slot_id: int,
+    limit: int = 5,
+    min_width: int = 600,
+    min_height: int = 400,
+    is_chabad_archive: bool = False,
+) -> list[dict]:
     results: list[dict] = []
     params = {
         "action": "query",
@@ -688,10 +482,10 @@ def search_wikimedia(query: str, slot_id: int, limit: int = 5) -> list[dict]:
     }
     try:
         resp = requests.get(
-            "https://commons.wikimedia.org/w/api.php",
+            api_url,
             params=params,
             headers={"User-Agent": USER_AGENT},
-            timeout=20,
+            timeout=18,
         )
         resp.raise_for_status()
         pages = resp.json().get("query", {}).get("pages", {})
@@ -705,7 +499,7 @@ def search_wikimedia(query: str, slot_id: int, limit: int = 5) -> list[dict]:
                 continue
             w = int(ii.get("width") or 0)
             h = int(ii.get("height") or 0)
-            if w < 700 or h < 450:
+            if w < min_width or h < min_height:
                 continue
             ratio = w / max(h, 1)
             if ratio < 0.45 or ratio > 2.4:
@@ -714,13 +508,22 @@ def search_wikimedia(query: str, slot_id: int, limit: int = 5) -> list[dict]:
             thumb_url = ii.get("thumburl") or full_url
             if not full_url:
                 continue
+            raw_title = (page.get("title") or "").replace("File:", "").replace("קובץ:", "").rsplit(".", 1)[0]
+            low_title = raw_title.lower()
+            if any(bad in low_title for bad in ("logo", "icon", "flag_of", "map_of", "ambox", "stub", "favicon")):
+                continue
+
             meta = ii.get("extmetadata") or {}
-            lic = strip_html((meta.get("LicenseShortName") or {}).get("value", "Wikimedia Commons"))
-            raw_title = (page.get("title") or "").replace("File:", "").rsplit(".", 1)[0]
+            lic = strip_html((meta.get("LicenseShortName") or {}).get("value", source_label))
+            if is_chabad_archive:
+                prio = 12 if w >= 1000 else 10
+            else:
+                prio = 3 if w >= 1200 else 2
+
             results.append(
                 {
-                    "source": "Wikimedia Commons",
-                    "is_own_bank": False,
+                    "source": source_label,
+                    "is_own_bank": is_chabad_archive,
                     "slot_id": slot_id,
                     "title": raw_title[:120],
                     "thumb_url": thumb_url,
@@ -729,11 +532,331 @@ def search_wikimedia(query: str, slot_id: int, limit: int = 5) -> list[dict]:
                     "width": w,
                     "height": h,
                     "license": lic[:60],
-                    "priority": 3 if w >= 1200 else 2,
+                    "priority": prio,
                 }
             )
     except Exception as exc:
-        print(f"Предупреждение Wikimedia ({query}): {exc}")
+        print(f"Предупреждение {source_label} ({query}): {exc}")
+    return results
+
+
+def search_chabadpedia_he(query: str, slot_id: int, limit: int = 5) -> list[dict]:
+    return search_mediawiki_archive(
+        api_url="https://chabadpedia.co.il/api.php",
+        source_label="Chabadpedia (HE)",
+        query=query,
+        slot_id=slot_id,
+        limit=limit,
+        min_width=500,
+        min_height=350,
+        is_chabad_archive=True,
+    )
+
+
+def search_chabadpedia_en(query: str, slot_id: int, limit: int = 5) -> list[dict]:
+    return search_mediawiki_archive(
+        api_url="https://chabadpedia.com/api.php",
+        source_label="Chabadpedia (EN)",
+        query=query,
+        slot_id=slot_id,
+        limit=limit,
+        min_width=500,
+        min_height=350,
+        is_chabad_archive=True,
+    )
+
+
+def search_wikimedia(query: str, slot_id: int, limit: int = 5) -> list[dict]:
+    """Бесплатный поиск по Wikimedia Commons без API-ключа."""
+    return search_mediawiki_archive(
+        api_url="https://commons.wikimedia.org/w/api.php",
+        source_label="Wikimedia Commons",
+        query=query,
+        slot_id=slot_id,
+        limit=limit,
+        min_width=700,
+        min_height=450,
+        is_chabad_archive=False,
+    )
+
+
+# ================= ПОИСК ПО REBBEDRIVE, JEM LIVING ARCHIVE И CHABAD.ORG =================
+def _walk_json_for_images(node, out: list[dict], depth: int = 0) -> None:
+    if depth > 12 or len(out) >= 40:
+        return
+    if isinstance(node, dict):
+        img_url = ""
+        title = ""
+        page_url = ""
+        for k, v in node.items():
+            kl = str(k).lower()
+            if isinstance(v, str):
+                if any(
+                    ext in v.lower()
+                    for ext in (".jpg", ".jpeg", ".png", ".webp", "googleusercontent.com", "rebbedrive", "jemedia")
+                ):
+                    if v.startswith("http") or v.startswith("/"):
+                        if "logo" not in v.lower() and "icon" not in v.lower():
+                            if not img_url or "large" in kl or "full" in kl or "original" in kl or "src" in kl:
+                                img_url = v
+                if kl in ("title", "caption", "name", "description", "alt", "event") and 2 <= len(v.strip()) <= 180:
+                    if not title:
+                        title = v.strip()
+                if kl in ("url", "link", "href", "slug", "path") and (
+                    "/photo" in v.lower() or "drive.google" in v.lower()
+                ):
+                    page_url = v.strip()
+            elif isinstance(v, (dict, list)):
+                _walk_json_for_images(v, out, depth + 1)
+
+        if img_url:
+            out.append({"raw_url": img_url, "title": title, "page_url": page_url})
+    elif isinstance(node, list):
+        for item in node:
+            _walk_json_for_images(item, out, depth + 1)
+
+
+def _search_site_http(site_base: str, search_urls: list[str], query: str) -> list[dict]:
+    found: list[dict] = []
+    for target_url in search_urls:
+        try:
+            resp = requests.get(target_url, headers={"User-Agent": USER_AGENT}, timeout=14, allow_redirects=True)
+            if not resp.ok:
+                continue
+            html_text = resp.text
+
+            next_match = re.search(
+                r'<script[^>]*id="__NEXT_DATA__"[^>]*>([\s\S]*?)</script>',
+                html_text,
+                flags=re.IGNORECASE,
+            )
+            if next_match:
+                try:
+                    data_tree = json.loads(next_match.group(1))
+                    _walk_json_for_images(data_tree, found)
+                except Exception:
+                    pass
+
+            for m in re.finditer(
+                r'https?://(?:lh3\.googleusercontent\.com/d/[a-zA-Z0-9_-]+(?:=[a-zA-Z0-9_-]+)?|[^"\'\s<>]+\.(?:jpg|jpeg|png|webp))',
+                html_text,
+                flags=re.IGNORECASE,
+            ):
+                u = m.group(0)
+                if any(
+                    bad in u.lower()
+                    for bad in ("logo", "icon", "favicon", "avatar", "sprite", "og-image", "banner", "ad_")
+                ):
+                    continue
+                found.append({"raw_url": u, "title": query, "page_url": target_url})
+
+            if found:
+                break
+        except Exception as exc:
+            print(f"HTTP-поиск {site_base} ({query}): {exc}")
+
+    return found
+
+
+def _extract_images_from_browser_page(page) -> list[dict]:
+    return page.evaluate(
+        """() => {
+          const out = [];
+          const imgs = Array.from(document.querySelectorAll('img'));
+          for (const img of imgs) {
+            const src = img.currentSrc || img.src || img.getAttribute('data-src') || '';
+            if (!src || src.startsWith('data:')) continue;
+            const rect = img.getBoundingClientRect();
+            const w = img.naturalWidth || rect.width || 0;
+            const h = img.naturalHeight || rect.height || 0;
+            if (w < 160 || h < 120) continue;
+            const low = src.toLowerCase();
+            if (low.includes('logo') || low.includes('icon') || low.includes('avatar') || low.includes('sprite')) continue;
+
+            const linkEl = img.closest('a');
+            const cardEl = img.closest('figure, article, [class*="card" i], [class*="photo" i], [class*="item" i], div');
+            const caption = (
+              img.alt ||
+              (cardEl ? cardEl.innerText : '') ||
+              ''
+            ).replace(/\\s+/g, ' ').trim().slice(0, 140);
+
+            out.push({
+              raw_url: src,
+              title: caption,
+              page_url: linkEl ? linkEl.href : window.location.href
+            });
+          }
+          return out;
+        }"""
+    )
+
+
+def search_chabad_web_archives_batch(slot_queries: list[tuple[int, str]], per_query_limit: int = 3) -> list[dict]:
+    """Ищет фото Ребе на RebbeDrive, JEM Living Archive и Chabad.org."""
+    if not slot_queries:
+        return []
+
+    archives = [
+        {
+            "name": "RebbeDrive",
+            "base": "https://www.rebbedrive.com",
+            "urls": lambda q: [
+                f"https://www.rebbedrive.com/photos?q={quote_plus(q)}",
+                f"https://www.rebbedrive.com/photos?search={quote_plus(q)}",
+            ],
+            "browser_url": lambda q: f"https://www.rebbedrive.com/photos?q={quote_plus(q)}",
+            "priority": 12,
+        },
+        {
+            "name": "JEM Living Archive",
+            "base": "https://photos.jemedia.org",
+            "urls": lambda q: [
+                f"https://photos.jemedia.org/search?q={quote_plus(q)}",
+                f"https://thelivingarchive.org/search?q={quote_plus(q)}",
+            ],
+            "browser_url": lambda q: f"https://photos.jemedia.org/search?q={quote_plus(q)}",
+            "priority": 11,
+        },
+        {
+            "name": "Chabad.org",
+            "base": "https://www.chabad.org",
+            "urls": lambda q: [
+                f"https://www.chabad.org/search/results.asp?searchWord={quote_plus(q + ' Rebbe photo')}",
+            ],
+            "browser_url": "",
+            "priority": 10,
+        },
+    ]
+
+    raw_hits: list[tuple[int, str, dict, dict]] = []
+    seen_urls: set[str] = set()
+    need_browser_for: set[str] = set()
+
+    def register_hit(arch: dict, slot_id: int, query: str, item: dict) -> bool:
+        raw_u = urljoin(arch["base"], item.get("raw_url") or "")
+        if not raw_u.startswith("http"):
+            return False
+        thumb_u, full_u = upgrade_image_urls(raw_u)
+        dedup_key = full_u.split("?")[0].split("=")[0]
+        if dedup_key in seen_urls:
+            return False
+        seen_urls.add(dedup_key)
+        page_u = urljoin(arch["base"], item.get("page_url") or arch["base"])
+        raw_hits.append(
+            (
+                slot_id,
+                query,
+                arch,
+                {
+                    "title": (item.get("title") or f"{arch['name']}: {query}")[:140],
+                    "thumb_url": thumb_u,
+                    "full_url": full_u,
+                    "page_url": page_u,
+                },
+            )
+        )
+        return True
+
+    # Этап 1: быстрый параллельный HTTP-опрос всех трёх сайтов
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
+        future_map = {}
+        for arch in archives:
+            for slot_id, q in slot_queries[:3]:
+                fut = ex.submit(_search_site_http, arch["name"], arch["urls"](q), q)
+                future_map[fut] = (arch, slot_id, q)
+
+        arch_counts: dict[str, int] = {a["name"]: 0 for a in archives}
+        for fut in concurrent.futures.as_completed(future_map):
+            arch, slot_id, q = future_map[fut]
+            try:
+                items = fut.result()
+                for it in items[:per_query_limit]:
+                    if register_hit(arch, slot_id, q, it):
+                        arch_counts[arch["name"]] += 1
+            except Exception as exc:
+                print(f"Ошибка HTTP {arch['name']} ({q}): {exc}")
+
+        for arch in archives:
+            if arch["browser_url"] and arch_counts[arch["name"]] == 0:
+                need_browser_for.add(arch["name"])
+
+    # Этап 2: если SPA-сайты (RebbeDrive / JEM) не отдали картинки в сыром HTML — открываем через Chromium
+    if need_browser_for:
+        try:
+            from playwright.sync_api import sync_playwright
+
+            with sync_playwright() as p:
+                browser = p.chromium.launch(headless=True)
+                context = browser.new_context(
+                    user_agent=USER_AGENT,
+                    viewport={"width": 1440, "height": 1000},
+                )
+                page = context.new_page()
+
+                for arch in archives:
+                    if arch["name"] not in need_browser_for:
+                        continue
+                    for slot_id, q in slot_queries[:2]:
+                        try:
+                            target = arch["browser_url"](q)
+                            page.goto(target, wait_until="domcontentloaded", timeout=18000)
+                            page.wait_for_timeout(1800)
+
+                            search_input = page.locator(
+                                'input[type="search"], input[placeholder*="Search" i], input[type="text"]'
+                            ).first
+                            if search_input.count() > 0:
+                                try:
+                                    search_input.fill(q)
+                                    search_input.press("Enter")
+                                    page.wait_for_timeout(2000)
+                                except Exception:
+                                    pass
+
+                            page.evaluate("window.scrollBy(0, 1200)")
+                            page.wait_for_timeout(900)
+
+                            extracted = _extract_images_from_browser_page(page)
+                            added = 0
+                            for it in extracted:
+                                if register_hit(arch, slot_id, q, it):
+                                    added += 1
+                                if added >= per_query_limit:
+                                    break
+                        except Exception as exc:
+                            print(f"{arch['name']} browser ({q}): {exc}")
+
+                browser.close()
+        except ImportError:
+            print("Playwright не установлен — использую только HTTP-поиск по фотоархивам.")
+        except Exception as exc:
+            print(f"Предупреждение browser-поиска: {exc}")
+
+    results: list[dict] = []
+    by_source_count: dict[str, int] = {}
+    for slot_id, q, arch, data in raw_hits:
+        src = arch["name"]
+        by_source_count[src] = by_source_count.get(src, 0) + 1
+        results.append(
+            {
+                "source": src,
+                "is_own_bank": True,
+                "slot_id": slot_id,
+                "title": data["title"],
+                "thumb_url": data["thumb_url"],
+                "full_url": data["full_url"],
+                "page_url": data["page_url"],
+                "width": 0,
+                "height": 0,
+                "license": f"{src} Archive",
+                "priority": arch["priority"],
+            }
+        )
+
+    if by_source_count:
+        summary_str = ", ".join(f"{k}: {v}" for k, v in by_source_count.items())
+        print(f"Найдено кандидатов в фотоархивах Ребе ({summary_str})")
     return results
 
 
@@ -858,15 +981,19 @@ def collect_candidates(plan: dict, bank_rows: list[dict] | None = None) -> list[
         for q in (slot.get("rebbedrive_queries") or [])[:2]:
             rebbedrive_tasks.append((slot_id, q))
 
-    # Поиск по RebbeDrive (одной сессией на все слоты)
+    # Поиск по хабадским фотосайтам (RebbeDrive + JEM Living Archive + Chabad.org)
     if rebbedrive_tasks:
-        add_items(search_rebbedrive_batch(rebbedrive_tasks[:4], per_query_limit=4))
+        add_items(search_chabad_web_archives_batch(rebbedrive_tasks[:4], per_query_limit=3))
 
-    # Параллельный опрос остальных внешних источников
-    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
+    # Параллельный опрос API-архивов (Chabadpedia HE/EN + Wikimedia + Pexels + Openverse)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
         futures = []
         for slot in plan.get("slots", []):
             slot_id = int(slot.get("id", 1))
+            for q in (slot.get("chabadpedia_he_queries") or [])[:2]:
+                futures.append(ex.submit(search_chabadpedia_he, q, slot_id, 4))
+            for q in (slot.get("chabadpedia_en_queries") or [])[:2]:
+                futures.append(ex.submit(search_chabadpedia_en, q, slot_id, 4))
             for q in (slot.get("wikimedia_queries") or [])[:2]:
                 futures.append(ex.submit(search_wikimedia, q, slot_id, 4))
             for q in (slot.get("stock_queries") or [])[:2]:
@@ -877,18 +1004,19 @@ def collect_candidates(plan: dict, bank_rows: list[dict] | None = None) -> list[
             try:
                 add_items(fut.result())
             except Exception as exc:
-                print(f"Предупреждение при внешнем поиске: {exc}")
+                print(f"Предупреждение при поиске: {exc}")
 
-    own_pool.sort(key=lambda x: -x.get("priority", 1))
+    own_pool.sort(key=lambda x: (-x.get("priority", 1), -(x.get("width", 0) * x.get("height", 0))))
     ext_pool.sort(key=lambda x: (-x.get("priority", 1), -(x.get("width", 0) * x.get("height", 0))))
 
-    # Берём до 8 приоритетных кадров (Медиатека АТО + RebbeDrive), остальное (до 14) добираем из внешних
-    balanced: list[dict] = own_pool[:8]
+    # Берём до 10 кадров из хабадских архивов (Медиатека АТО, RebbeDrive, Chabadpedia, JEM, Chabad.org)
+    # и до 6 дополнительных кадров со стоков/Wikimedia (всего до 16 кандидатов на проверку Vision)
+    balanced: list[dict] = own_pool[:10]
     by_slot: dict[int, list[dict]] = {}
     for item in ext_pool:
         by_slot.setdefault(item["slot_id"], []).append(item)
 
-    max_candidates = 14
+    max_candidates = 16
     round_idx = 0
     while len(balanced) < max_candidates:
         added_any = False
@@ -903,8 +1031,8 @@ def collect_candidates(plan: dict, bank_rows: list[dict] | None = None) -> list[
         round_idx += 1
 
     print(
-        f"В проверку Vision идёт: приоритетных (Медиатека АТО / RebbeDrive) — {len(own_pool[:8])}, "
-        f"дополнительных — {len(balanced) - len(own_pool[:8])}"
+        f"В проверку Vision идёт: из хабадских архивов — {len(own_pool[:10])}, "
+        f"из общих источников — {len(balanced) - len(own_pool[:10])}"
     )
     return balanced
 
@@ -940,17 +1068,17 @@ def curate_candidates_with_vision(
 {slots_desc}
 
 ПРИОРИТЕТ ХАСИДСКИХ АРХИВОВ:
-Кандидаты с источником «Медиатека АТО» и «RebbeDrive» — это аутентичные хасидские фотоархивы (Ребе, 770, фарбренгены, события Хабада). При хорошем качестве и соответствии теме ОТДАВАЙ ИМ ПРЕДПОЧТЕНИЕ. Но если конкретное фото не подходит по смыслу, размыто или является технической иконкой — спокойно отклоняй его.
+Кандидаты с источниками «Медиатека АТО», «RebbeDrive», «Chabadpedia», «JEM Living Archive» и «Chabad.org» — это аутентичные хасидские фотоархивы (Ребе, предыдущие Ребе, 770, фарбренгены, события Хабада). При хорошем качестве и соответствии теме ОТДАВАЙ ИМ ПРЕДПОЧТЕНИЕ. Но если конкретное фото не подходит по смыслу, размыто или является технической иконкой — спокойно отклоняй его.
 
 ЖЁСТКИЙ ЧЕК-ЛИСТ ОТСЕВА (ОТКЛОНЯЙ БЕЗ ЖАЛОСТИ):
 1. Любая нееврейская религиозная символика: кресты, церкви, иконы, статуи, мечети, буддийские символы, рождественские ёлки.
 2. Нескромные изображения — строго стандарты цниюта хасидской ешивы.
-3. Водяные знаки, логотипы стоков, крупный посторонний текст поверх фото, мемы, коллажи, грязные сканы, обрезанные головы.
+3. Водяные знаки стоков (Shutterstock, Getty, iStock, Alamy) или крупный водяной знак поверх лица/центра фото, крупный посторонний текст, мемы, коллажи, грязные сканы, обрезанные головы. (Чистые кадры без водяного знака всегда имеют приоритет.)
 4. Дешёвые «офисные» стоки и кадры мимо темы статьи.
 5. Искажённый ивритский текст или ошибки в святых предметах.
 
 ЗАДАЧА:
-Выбери до {photo_count} ЛУЧШИХ и РАЗНООБРАЗНЫХ фотографий (желательно закрыть разные слоты статьи).
+Выбери до {photo_count} ЛУЧШИХ и РАЗНООБРАЗНЫХ фотографий (желательно закрыть разные слоты статьи и, по возможности, не брать два одинаковых кадра).
 Если достойных кадров меньше {photo_count} — верни только хорошие (оценка 7–10).
 
 Верни строго JSON:
@@ -1033,10 +1161,10 @@ def find_best_photos_for_article(
 
     bank_rows = load_photo_bank_rows()
 
-    print("1/3. Gemini составляет визуальный план статьи (Медиатека АТО + RebbeDrive + архивы)...")
+    print("1/3. Gemini составляет визуальный план статьи (Медиатека АТО + Chabadpedia + RebbeDrive + JEM)...")
     plan = plan_visuals_with_gemini(title, rubric, text_content, pdf_bytes, photo_count, bank_rows=bank_rows)
 
-    print("2/3. Поиск кандидатов (Медиатека АТО / RebbeDrive / Wikimedia / стоки)...")
+    print("2/3. Поиск кандидатов по всем хабадским и внешним архивам...")
     candidates = collect_candidates(plan, bank_rows=bank_rows)
     print(f"Найдено уникальных кандидатов для проверки: {len(candidates)}")
 
