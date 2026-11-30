@@ -341,10 +341,10 @@ def plan_visuals_with_gemini(
 - Рубрика: {rubric or "Авто"}
 {bank_section}
 ПРАВИЛА СОСТАВЛЕНИЯ ЗАПРОСОВ:
-1. В `chabadpedia_he_queries` дай 2 точных запроса НА ИВРИТЕ для энциклопедии Chabadpedia — имена, даты, события, места (например: "הרבי מליובאוויטש", "חתונת הרבי", "י\"ד כסלו", "הרבי הריי\"צ", "770", "התוועדות").
-2. В `chabadpedia_en_queries` дай 2 точных запроса НА АНГЛИЙСКОМ для Chabadpedia (например: "Rebbe wedding", "14 Kislev", "770", "Frierdiker Rebbe", "Farbrengen").
-3. В `rebbedrive_queries` дай 2 коротких запроса НА АНГЛИЙСКОМ (1–3 слова) для фотоархивов RebbeDrive, JEM Living Archive и Chabad.org (например: "14 Kislev", "Wedding", "Farbrengen", "770", "Dollars", "Frierdiker Rebbe", "Warsaw", "Tanya").
-4. В `wikimedia_queries` дай 1–2 запроса НА АНГЛИЙСКОМ для исторических мест, городов (например "Warsaw synagogue 1928"), старинных книг и свитков.
+1. В `chabadpedia_he_queries` дай 2–3 точных запроса НА ИВРИТЕ для Chabadpedia. Еврейские даты пиши СТРОГО буквами (гематрией), а не цифрами: "ה' טבת", "דידן נצח", "י\"ט כסלו", "י\"ד כסלו", "הרבי מליובאוויטש", "ספריית אגודת חסידי חב\"ד", "770", "התוועדות".
+2. В `chabadpedia_en_queries` дай 2–3 точных запроса НА АНГЛИЙСКОМ для Chabadpedia (например: "Hey Teves", "5 Tevet", "Didan Notzach", "770", "Chabad Library", "Farbrengen").
+3. В `rebbedrive_queries` дай 3 коротких запроса НА АНГЛИЙСКОМ (1–3 слова) для RebbeDrive, JEM Living Archive и Chabad.org. Обязательно используй ашкеназскую транслитерацию дат и терминов Хабада: "Hey Teves", "Hei Teves", "Didan Notzach", "Seforim", "Yud Tes Kislev", "Farbrengen", "770", "Dollars", "Frierdiker Rebbe".
+4. В `wikimedia_queries` дай 1–2 запроса НА АНГЛИЙСКОМ для исторических мест, городов, старинных книг и свитков.
 5. В `stock_queries` дай 1–2 предметных атмосферных запроса НА АНГЛИЙСКОМ без абстракций (пример: "open antique book warm light", "shabbat candles glowing dark").
 6. В `bank_keywords` пиши 1–2 русских ключевых слова только по узкой теме слота (не пиши общее слово "Ребе", если статья не о конкретном файле из списка).
 7. Подготовь ровно {slot_count} визуальных слота в тексте.
@@ -567,7 +567,7 @@ def search_mediawiki_archive(
     except Exception as exc:
         print(f"Предупреждение {source_label} NS6 ({query}): {exc}")
 
-    # 2. Для Chabadpedia — дополнительно достаём иллюстрации со страниц найденных статей (namespace 0)
+# 2. Для Chabadpedia — дополнительно достаём иллюстрации со страниц найденных статей (namespace 0)
     if is_chabad_archive and len(results) < limit:
         try:
             resp_art = requests.get(
@@ -578,9 +578,9 @@ def search_mediawiki_archive(
                     "generator": "search",
                     "gsrsearch": query,
                     "gsrnamespace": 0,
-                    "gsrlimit": 2,
+                    "gsrlimit": 5,
                     "prop": "images",
-                    "imlimit": 15,
+                    "imlimit": 25,
                 },
                 headers={"User-Agent": USER_AGENT},
                 timeout=16,
@@ -596,7 +596,7 @@ def search_mediawiki_archive(
                                 embedded_files.append(ft)
                 results.extend(
                     _fetch_mediawiki_file_infos(
-                        api_url, source_label, embedded_files[:8], slot_id, min_width, min_height, True
+                        api_url, source_label, embedded_files[:20], slot_id, min_width, min_height, True
                     )
                 )
         except Exception as exc:
@@ -679,22 +679,53 @@ def _walk_json_for_images(node, out: list[dict], depth: int = 0) -> None:
 
 def _search_chabad_org_http(query: str) -> list[dict]:
     found: list[dict] = []
+    seen_imgs: set[str] = set()
     target_url = f"https://www.chabad.org/search/results.asp?searchWord={quote_plus(query + ' Rebbe')}"
+
+    def _collect_media_from_html(html_text: str, page_url: str) -> None:
+        for m in re.finditer(
+            r'https?://[^"\'\s<>]*chabad\.org/media/images/[^"\'\s<>]+\.(?:jpg|jpeg|png)',
+            html_text,
+            flags=re.IGNORECASE,
+        ):
+            u = m.group(0)
+            low = u.lower()
+            if u in seen_imgs:
+                continue
+            if any(bad in low for bad in ("logo", "icon", "promo", "banner", "avatar", "button", "spacer", "thumb_")):
+                continue
+            seen_imgs.add(u)
+            found.append({"raw_url": u, "title": f"Chabad.org: {query}", "page_url": page_url})
+
     try:
         resp = requests.get(target_url, headers={"User-Agent": USER_AGENT}, timeout=15, allow_redirects=True)
         if not resp.ok:
             return []
+        _collect_media_from_html(resp.text, target_url)
+
+        # Заходим в первые 3 найденные статьи и забираем иллюстрации оттуда
+        article_links: list[str] = []
         for m in re.finditer(
-            r'https?://[^"\'\s<>]*chabad\.org/media/images/[^"\'\s<>]+\.(?:jpg|jpeg|png)',
+            r'href=["\'](/(?:therebbe|library|holidays|multimedia)/[^"\'#?]+\.htm[^"\']*)["\']',
             resp.text,
             flags=re.IGNORECASE,
         ):
-            u = m.group(0)
-            if any(bad in u.lower() for bad in ("logo", "icon", "promo", "banner", "avatar", "button")):
+            full_link = urljoin("https://www.chabad.org", m.group(1))
+            if full_link not in article_links:
+                article_links.append(full_link)
+            if len(article_links) >= 3:
+                break
+
+        for art_url in article_links:
+            try:
+                art_resp = requests.get(art_url, headers={"User-Agent": USER_AGENT}, timeout=12, allow_redirects=True)
+                if art_resp.ok:
+                    _collect_media_from_html(art_resp.text, art_url)
+            except Exception:
                 continue
-            found.append({"raw_url": u, "title": f"Chabad.org: {query}", "page_url": target_url})
     except Exception as exc:
         print(f"Chabad.org HTTP ({query}): {exc}")
+
     return found
 
 
@@ -778,8 +809,8 @@ def search_chabad_web_archives_batch(slot_queries: list[tuple[int, str]], per_qu
         )
         return True
 
-    # 1. Быстрый поиск по Chabad.org
-    for slot_id, q in slot_queries[:2]:
+   # 1. Быстрый поиск по Chabad.org (до 6 запросов)
+    for slot_id, q in slot_queries[:6]:
         for it in _search_chabad_org_http(q)[:per_query_limit]:
             register_hit("Chabad.org", "https://www.chabad.org", slot_id, q, it)
 
@@ -1046,12 +1077,13 @@ def collect_candidates(plan: dict, bank_rows: list[dict] | None = None) -> list[
                 selected_row_ids=slot.get("bank_row_ids") or [],
             )
         )
-        for q in (slot.get("rebbedrive_queries") or [])[:2]:
+       # Внутри collect_candidates(..., photo_count: int = 4):
+        for q in (slot.get("rebbedrive_queries") or [])[:3]:
             rebbedrive_tasks.append((slot_id, q))
 
     # 1. Поиск по хабадским фотосайтам (RebbeDrive + JEM Living Archive + Chabad.org)
     if rebbedrive_tasks:
-        add_items(search_chabad_web_archives_batch(rebbedrive_tasks[:4], per_query_limit=3))
+        add_items(search_chabad_web_archives_batch(rebbedrive_tasks[:8], per_query_limit=4))
 
     # 2. Параллельный опрос API-архивов (Chabadpedia HE/EN + Wikimedia + Pexels + Openverse)
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
@@ -1074,13 +1106,20 @@ def collect_candidates(plan: dict, bank_rows: list[dict] | None = None) -> list[
             except Exception as exc:
                 print(f"Предупреждение при поиске: {exc}")
 
-    # Квотированная сборка в проверку Vision:
-    # - до 2 фото из Медиатеки АТО (чтобы не забивали собой всю выдачу)
-    # - до 10 фото с хабадских сайтов (Chabadpedia, RebbeDrive, JEM, Chabad.org)
-    # - до 4 фото из общих архивов (Wikimedia, Pexels, Openverse)
+# Диагностика в лог GitHub Actions: сколько кандидатов отдал каждый источник
+    source_stats: dict[str, int] = {}
+    for item in drive_pool + chabad_web_pool + general_pool:
+        src = item.get("source", "unknown")
+        source_stats[src] = source_stats.get(src, 0) + 1
+    print("Статистика по источникам (до квотирования):", json.dumps(source_stats, ensure_ascii=False))
+
+    # Динамическая квотированная сборка в проверку Vision под PHOTO_COUNT
+    web_limit = max(12, photo_count * 4)
+    gen_limit = max(4, photo_count)
+
     drive_picked = sorted(drive_pool, key=lambda x: -x.get("priority", 1))[:2]
-    web_picked = _round_robin_by_source(chabad_web_pool, limit=10)
-    gen_picked = _round_robin_by_source(general_pool, limit=4)
+    web_picked = _round_robin_by_source(chabad_web_pool, limit=web_limit)
+    gen_picked = _round_robin_by_source(general_pool, limit=gen_limit)
 
     balanced = drive_picked + web_picked + gen_picked
 
@@ -1131,8 +1170,7 @@ def curate_candidates_with_vision(
 ЖЁСТКИЙ ЧЕК-ЛИСТ ОТСЕВА (ОТКЛОНЯЙ БЕЗ ЖАЛОСТИ):
 1. Любая нееврейская религиозная символика: кресты, церкви, иконы, статуи, мечети, буддийские символы, рождественские ёлки.
 2. Нескромные изображения — строго стандарты цниюта хасидской ешивы.
-3. Водяные знаки стоков (Shutterstock, Getty, iStock, Alamy) или крупный водяной знак поверх лица/центра фото, крупный посторонний текст, мемы, коллажи, грязные сканы, обрезанные головы.
-4. Дешёвые «офисные» стоки, иконки интерфейса сайтов и кадры мимо темы статьи.
+3. Водяные знаки коммерческих стоков (Shutterstock, Getty, iStock, Alamy, Depositphotos) или крупный водяной знак поверх лица/центра фото, крупный посторонний текст, мемы, коллажи, грязные сканы, обрезанные головы. ПРИМЕЧАНИЕ: маленькая угловая архивная отметка «JEM» или «RebbeDrive» в углу кадра ДОПУСТИМА и НЕ является причиной для отклонения.
 5. Искажённый ивритский текст или ошибки в святых предметах.
 
 ЗАДАЧА:
@@ -1187,6 +1225,9 @@ def curate_candidates_with_vision(
         )
 
     verdict = call_gemini(parts, temperature=0.2, timeout=180)
+    rejected_note = (verdict.get("rejected_summary_ru") or "").strip()
+    if rejected_note:
+        print(f"Причины отсева Vision: {rejected_note}")
     picks: list[dict] = []
     used_nums: set[int] = set()
 
@@ -1223,7 +1264,7 @@ def find_best_photos_for_article(
     plan = plan_visuals_with_gemini(title, rubric, text_content, pdf_bytes, photo_count, bank_rows=bank_rows)
 
     print("2/3. Поиск кандидатов по всем хабадским и внешним архивам...")
-    candidates = collect_candidates(plan, bank_rows=bank_rows)
+candidates = collect_candidates(plan, bank_rows=bank_rows, photo_count=photo_count)
     print(f"Найдено уникальных кандидатов для проверки: {len(candidates)}")
 
     print("3/3. Gemini Vision проверяет кандидатов по редакционному фильтру...")
