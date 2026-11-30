@@ -1,5 +1,5 @@
 # КОНТЕКСТ 4 • БОТ, ПРОМПТЫ И GITHUB ACTIONS (АТО • תשפ״ז)
-_Автоматически собрано из ветки `main`: 2026-11-29 10:40 UTC_
+_Автоматически собрано из ветки `main`: 2026-11-30 06:03 UTC_
 
 ---
 
@@ -1807,7 +1807,7 @@ permissions:
   contents: write
 
 jobs:
-  drafts:
+  tg-drafts:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -1818,11 +1818,12 @@ jobs:
         with:
           python-version: '3.11'
 
-     - name: Install dependencies
+      - name: Install dependencies
         run: pip install --quiet requests pymupdf pillow
 
       - name: Generate and send Telegram drafts
         env:
+          PYTHONDONTWRITEBYTECODE: '1'
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
           TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
@@ -1833,16 +1834,17 @@ jobs:
           FORCE_RESEND: ${{ github.event.inputs.force_resend }}
         run: python3 scripts/generate_tg_drafts.py
 
-      - name: Commit sent drafts log
+      - name: Commit sent log if updated
         run: |
+          rm -rf scripts/__pycache__
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if [ -n "$(git status --porcelain .github/tg_drafts_sent.json)" ]; then
-            git add .github/tg_drafts_sent.json
-            git commit -m "chore: update sent Telegram drafts log [skip ci]"
+          if [ -n "$(git status --porcelain)" ]; then
+            git add -A
+            git commit -m "chore: update Telegram drafts sent log [skip ci]"
             git push
           else
-            echo "No log changes to commit."
+            echo "No sent log changes to commit."
           fi
 
 ```
