@@ -44,6 +44,7 @@ jobs:
 
       - name: Generate and send Telegram drafts
         env:
+          PYTHONUNBUFFERED: '1'
           PYTHONDONTWRITEBYTECODE: '1'
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
