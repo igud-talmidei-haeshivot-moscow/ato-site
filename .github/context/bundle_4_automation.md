@@ -1,5 +1,5 @@
 # КОНТЕКСТ 4 • БОТ, ПРОМПТЫ И GITHUB ACTIONS (АТО • תשפ״ז)
-_Автоматически собрано из ветки `main`: 2026-11-30 07:54 UTC_
+_Автоматически собрано из ветки `main`: 2026-11-30 07:55 UTC_
 
 ---
 
@@ -1607,6 +1607,7 @@ if __name__ == "__main__":
 ```python
 import base64
 import concurrent.futures
+import csv
 import hashlib
 import html
 import io
@@ -1634,6 +1635,22 @@ import find_article_photos as photo_finder
 SITE_BASE_URL = "https://igud-talmidei-haeshivot-moscow.github.io/ato-site/"
 TG_BOT_TOKEN = os.environ.get("TG_BOT_TOKEN", "").strip()
 TG_CHAT_ID = os.environ.get("TG_CHAT_ID", "").strip()
+TG_COVERS_CSV_URL = os.environ.get("TG_COVERS_CSV_URL", "").strip()
+
+HEBREW_MONTHS_RU = {
+    "nisan": "нисана",
+    "iyyar": "ияра",
+    "sivan": "сивана",
+    "tamuz": "тамуза",
+    "av": "ава",
+    "elul": "элула",
+    "tishrei": "тишрея",
+    "cheshvan": "хешвана",
+    "kislev": "кислева",
+    "tevet": "тевета",
+    "shvat": "швата",
+    "adar": "адара",
+}
 
 
 # ================= ПОДГОТОВКА ИЗОБРАЖЕНИЯ ДЛЯ TELEGRAM =================
@@ -1659,7 +1676,7 @@ def normalize_image_for_telegram(raw_bytes: bytes, max_side: int = 1600) -> tupl
             w, h = img.size
 
         out = io.BytesIO()
-        img.save(out, format="JPEG", quality=88, optimize=True)
+        img.save(out, format="JPEG", quality=90, optimize=True)
         return out.getvalue(), w, h
 
 
@@ -1668,12 +1685,155 @@ def visible_html_len(html_text: str) -> int:
     return len(html.unescape(plain))
 
 
+# ================= ПРИОРИТЕТ 0: ПАПКА ГОТОВЫХ ОБЛОЖЕК TELEGRAM (TG_COVERS) =================
+def load_tg_covers_rows() -> list[dict]:
+    if not TG_COVERS_CSV_URL:
+        return []
+    rows_parsed: list[dict] = []
+    try:
+        resp = requests.get(TG_COVERS_CSV_URL, headers={"User-Agent": photo_finder.USER_AGENT}, timeout=15)
+        resp.raise_for_status()
+        raw_rows = list(csv.reader(io.StringIO(resp.content.decode("utf-8-sig", errors="replace"))))
+        for idx, row in enumerate(raw_rows[1:], 1):
+            if len(row) < 3:
+                continue
+            name = (row[0] or "").strip()
+            folder = (row[1] or "").strip()
+            url = (row[2] or "").strip()
+            notes = (row[3] or "").strip() if len(row) > 3 else ""
+            if not url:
+                continue
+            drive_id = photo_finder.extract_drive_file_id(url)
+            full_url = f"https://lh3.googleusercontent.com/d/{drive_id}=s0" if drive_id else url
+            fallback_url = f"https://lh3.googleusercontent.com/d/{drive_id}" if drive_id else url
+            rows_parsed.append(
+                {
+                    "row_id": idx,
+                    "name": name,
+                    "folder": folder,
+                    "notes": notes,
+                    "full_url": full_url,
+                    "fallback_url": fallback_url,
+                    "norm_name": photo_finder.normalize_ru(name),
+                    "norm_all": photo_finder.normalize_ru(f"{name} {folder} {notes}"),
+                }
+            )
+        print(f"Проверено готовых обложек в TG_Covers: {len(rows_parsed)}")
+    except Exception as exc:
+        print(f"Предупреждение при чтении TG_Covers: {exc}")
+    return rows_parsed
+
+
+def _expand_article_match_keys(article: dict) -> list[str]:
+    keys: list[str] = []
+    norm_title = photo_finder.normalize_ru(article.get("title", ""))
+    if len(norm_title) >= 3:
+        keys.append(norm_title)
+
+    raw_tags = article.get("calendar_tags") or article.get("tags") or ""
+    for tag in str(raw_tags).split(","):
+        t = photo_finder.normalize_ru(tag)
+        if not t:
+            continue
+        keys.append(t)
+        m = re.match(r"^(\d{1,2})\s+([a-z]+)$", t)
+        if m and m.group(2) in HEBREW_MONTHS_RU:
+            keys.append(f"{m.group(1)} {HEBREW_MONTHS_RU[m.group(2)]}")
+        if "chanukah" in t:
+            keys.append("ханука")
+        if "purim" in t:
+            keys.append("пурим")
+        if "pesach" in t:
+            keys.append("песах")
+
+    return list(dict.fromkeys(keys))
+
+
+def _download_tg_cover(item: dict) -> tuple[bytes | None, str]:
+    for url_try in (item["full_url"], item["fallback_url"]):
+        try:
+            raw_bytes, _ = photo_finder.fetch_image_bytes(url_try, max_bytes=16 * 1024 * 1024, timeout=20)
+            jpeg_bytes, _, _ = normalize_image_for_telegram(raw_bytes)
+            return jpeg_bytes, f"готовая обложка Telegram ({item['name']})"
+        except Exception as exc:
+            print(f"Не удалось скачать готовую обложку {url_try}: {exc}")
+    return None, ""
+
+
+def find_ready_tg_cover(article: dict, draft: str) -> tuple[bytes | None, str]:
+    rows = load_tg_covers_rows()
+    if not rows:
+        return None, ""
+
+    art_id = str(article.get("id", "")).strip()
+    match_keys = _expand_article_match_keys(article)
+
+    # 1. Мгновенный точный поиск по номеру статьи, названию или дате
+    direct_matches: list[dict] = []
+    for item in rows:
+        n_name = item["norm_name"]
+        n_all = item["norm_all"]
+
+        # Совпадение по ID (например: "article-11", "11", "11 19 кислева")
+        if art_id and (
+            n_name == art_id
+            or n_name.startswith(f"{art_id} ")
+            or f"article {art_id}" in n_all
+            or f"статья {art_id}" in n_all
+        ):
+            direct_matches.append(item)
+            continue
+
+        # Совпадение по точному названию статьи или календарной дате
+        if any(k in n_all for k in match_keys):
+            direct_matches.append(item)
+
+    if len(direct_matches) == 1:
+        print(f"Найдена точная готовая обложка в TG_Covers: «{direct_matches[0]['name']}»")
+        return _download_tg_cover(direct_matches[0])
+
+    # 2. Если совпало несколько обложек или названия нестандартные — 1 быстрый текстовый запрос к Gemini
+    pool = direct_matches if direct_matches else rows[:60]
+    catalog = "\n".join(
+        f"[#{it['row_id']}] {it['name']}" + (f" (теги: {it['notes']})" if it["notes"] else "")
+        for it in pool
+    )
+    prompt = f"""У редакции есть папка с ГОТОВЫМИ дизайнерскими обложками для постов Telegram.
+Проверь, есть ли в списке обложка, сделанная ИМЕННО для этой статьи или её даты.
+
+СТАТЬЯ: «{article.get('title', '')}» (ID #{art_id}, рубрика: {article.get('rubric', '')})
+НАЧАЛО ПОСТА:
+{draft[:450]}
+
+СПИСОК ФАЙЛОВ В ПАПКЕ ГОТОВЫХ ОБЛОЖЕК:
+{catalog}
+
+СТРОГОЕ ПРАВИЛО:
+Выбирай файл ТОЛЬКО если он точно соответствует теме/дате этой статьи (например, «19 Кислева» для статьи о 19 Кислева).
+Если обложки под эту статью в папке нет — верни 0. Никогда не подставляй обложку от другой даты или темы.
+
+Верни строго JSON:
+{{"selected_row_id": 0, "reason_ru": "коротко"}}"""
+
+    try:
+        verdict = photo_finder.call_gemini([{"text": prompt}], temperature=0.1, timeout=30)
+        sel_id = int(verdict.get("selected_row_id") or 0)
+        print(f"TG_Covers вердикт: selected_row_id={sel_id} ({verdict.get('reason_ru', '')})")
+        if sel_id:
+            for it in pool:
+                if it["row_id"] == sel_id:
+                    return _download_tg_cover(it)
+    except Exception as exc:
+        print(f"Предупреждение при проверке TG_Covers через Gemini: {exc}")
+
+    return None, ""
+
+
 # ================= ПРИОРИТЕТ 1: ИЗВЛЕЧЕНИЕ ФОТО ИЗ PDF СТАТЬИ =================
 def extract_pdf_illustrations(pdf_bytes: bytes, max_candidates: int = 5) -> list[dict]:
     doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
     total_pages = len(doc)
 
-    # Считаем, на скольких страницах встречается каждый xref (отсеиваем шаблонные фоны и логотипы)
     xref_pages: dict[int, set[int]] = {}
     page_img_info: list[tuple[int, int, float]] = []
 
@@ -1799,9 +1959,8 @@ def pick_best_pdf_image_with_vision(title: str, draft: str, candidates: list[dic
     return None
 
 
-# ================= ПРИОРИТЕТ 2: БЫСТРЫЙ АВТОПОИСК ОДНОЙ ОБЛОЖКИ =================
+# ================= ПРИОРИТЕТ 2: БЫСТРЫЙ АВТОПОИСК (МЕДИАТЕКА + WIKIMEDIA/СТОКИ) =================
 def plan_cover_queries_from_draft(title: str, rubric: str, draft: str) -> dict:
-    """Строит точные запросы по уже готовому тексту поста (без повторной отправки тяжёлого PDF)."""
     prompt = f"""Ты — бильд-редактор Telegram-канала хасидского сообщества учеников ешивы АТО (Москва, Хабад).
 Нужна ОДНА сильная, уместная фотография-обложка к этому посту.
 
@@ -1811,10 +1970,10 @@ def plan_cover_queries_from_draft(title: str, rubric: str, draft: str) -> dict:
 {draft[:1500]}
 
 ПРАВИЛА:
-1. Пиши запросы СТРОГО НА АНГЛИЙСКОМ ЯЗЫКЕ (2–5 конкретных слов).
-2. В `wikimedia_queries` дай 2 точных запроса для исторических мест, личностей Хабада, 770, книг, свитков (пример: "770 Eastern Parkway Brooklyn", "Peter and Paul Fortress Saint Petersburg", "Tanya Chabad book").
-3. В `stock_queries` дай 2 предметных атмосферных запроса без абстракций (пример: "open antique book warm light", "shabbat candles glowing dark").
-4. Избегай тем с чужой религиозной символикой или офисными стоками.
+1. Пиши внешние запросы СТРОГО НА АНГЛИЙСКОМ ЯЗЫКЕ (2–5 конкретных слов).
+2. В `wikimedia_queries` дай 2 точных запроса для исторических мест, личностей Хабада, 770, книг, свитков.
+3. В `stock_queries` дай 2 предметных атмосферных запроса без абстракций.
+4. В `bank_keywords` дай 2–3 русских ключевых слова для поиска в Медиатеке АТО (например: "Ребе", "Раяц", "770", "развороты").
 
 Верни строго JSON:
 {{
@@ -1831,7 +1990,7 @@ def collect_fast_cover_candidates(queries: dict, max_candidates: int = 6) -> lis
 
     def add_items(items: list[dict]) -> None:
         for item in items:
-            key = item["full_url"].split("?")[0]
+            key = item["full_url"].split("?")[0].split("=")[0]
             if key in seen_urls:
                 continue
             seen_urls.add(key)
@@ -1841,7 +2000,6 @@ def collect_fast_cover_candidates(queries: dict, max_candidates: int = 6) -> lis
     wiki_qs = (queries.get("wikimedia_queries") or [])[:2]
     stock_qs = (queries.get("stock_queries") or [])[:2]
 
-    # Параллельный опрос быстрых источников (Photo Bank + Wikimedia + Pexels)
     with concurrent.futures.ThreadPoolExecutor(max_workers=5) as ex:
         futures = []
         if bank_kw and photo_finder.PHOTO_BANK_CSV_URL:
@@ -1858,7 +2016,6 @@ def collect_fast_cover_candidates(queries: dict, max_candidates: int = 6) -> lis
             except Exception as exc:
                 print(f"Предупреждение при поиске: {exc}")
 
-    # Openverse подключаем только если быстрые источники дали меньше 3 кандидатов
     if len(pool) < 3 and stock_qs:
         try:
             add_items(photo_finder.search_openverse(stock_qs[0], 1, limit=4))
@@ -1889,13 +2046,12 @@ def find_fallback_photo_online(article: dict, draft: str) -> tuple[bytes | None,
     print("1/3. Подбираю поисковые запросы по тексту черновика...")
     queries = plan_cover_queries_from_draft(title, rubric, draft)
 
-    print("2/3. Параллельный поиск кандидатов...")
+    print("2/3. Параллельный поиск кандидатов (Медиатека АТО / Wikimedia / стоки)...")
     candidates = collect_fast_cover_candidates(queries, max_candidates=6)
     print(f"Найдено кандидатов: {len(candidates)}")
     if not candidates:
         return None, ""
 
-    # Параллельная загрузка превью (до 8 сек на всё вместо 1–2 минут)
     loaded: list[tuple[dict, bytes, str]] = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
         for res in ex.map(download_candidate_thumb, candidates):
@@ -1928,7 +2084,7 @@ def find_fallback_photo_online(article: dict, draft: str) -> tuple[bytes | None,
 
     parts: list[dict] = [{"text": prompt}]
     for idx, (cand, img_bytes, mime) in enumerate(loaded, 1):
-        res_str = f"{cand['width']}×{cand['height']} px" if cand.get("width") else "размер не указан"
+        res_str = f"{cand['width']}×{cand['height']} px" if cand.get("width") else "архив АТО"
         parts.append(
             {
                 "text": f"\n--- КАНДИДАТ #{idx} ({cand['source']}, {res_str}) ---\nНазвание: {cand['title']}"
@@ -1954,7 +2110,6 @@ def find_fallback_photo_online(article: dict, draft: str) -> tuple[bytes | None,
     chosen_cand, thumb_bytes, _ = loaded[sel_num - 1]
     source_name = chosen_cand.get("source", "внешний источник")
 
-    # Пробуем скачать оригинал быстро (до 15 сек); если не успел — сразу берём уже скачанное превью (800 px достаточно для TG)
     try:
         full_bytes, _ = photo_finder.fetch_image_bytes(
             chosen_cand["full_url"],
@@ -1969,8 +2124,17 @@ def find_fallback_photo_online(article: dict, draft: str) -> tuple[bytes | None,
         return jpeg_bytes, source_name
 
 
-# ================= ПОДБОР + ОТПРАВКА ЧЕРНОВИКА С ФОТО =================
+# ================= КАСКАД + ОТПРАВКА ЧЕРНОВИКА С ФОТО =================
 def select_cover_photo_for_draft(article: dict, draft: str, pdf_bytes: bytes) -> tuple[bytes | None, str]:
+    # Приоритет 0: Готовая дизайнерская обложка из папки "Обложки для Telegram"
+    try:
+        ready_bytes, ready_src = find_ready_tg_cover(article, draft)
+        if ready_bytes:
+            return ready_bytes, ready_src
+    except Exception as exc:
+        print(f"Предупреждение при поиске готовой обложки TG_Covers: {exc}")
+
+    # Приоритет 1: Фотография из самого PDF статьи
     try:
         pdf_candidates = extract_pdf_illustrations(pdf_bytes)
         print(f"Извлечено потенциальных иллюстраций из PDF: {len(pdf_candidates)}")
@@ -1981,6 +2145,7 @@ def select_cover_photo_for_draft(article: dict, draft: str, pdf_bytes: bytes) ->
     except Exception as exc:
         print(f"Предупреждение при разборе изображений PDF: {exc}")
 
+    # Приоритет 2: Быстрый автопоиск (Медиатека АТО -> Wikimedia / стоки)
     try:
         return find_fallback_photo_online(article, draft)
     except Exception as exc:
@@ -2021,7 +2186,7 @@ def send_draft_with_photo_to_telegram(
     pdf_bytes: bytes,
     fallback_sender,
 ) -> None:
-    """Подбирает фото (PDF -> быстрый автопоиск) и отправляет черновик с обложкой в Telegram."""
+    """Подбирает фото (TG_Covers -> PDF -> Медиатека/автопоиск) и отправляет черновик в Telegram."""
     photo_bytes, photo_source = select_cover_photo_for_draft(article, draft, pdf_bytes)
 
     if not photo_bytes:
