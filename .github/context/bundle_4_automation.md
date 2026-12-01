@@ -1,5 +1,5 @@
 # КОНТЕКСТ 4 • БОТ, ПРОМПТЫ И GITHUB ACTIONS (АТО • תשפ״ז)
-_Автоматически собрано из ветки `main`: 2026-12-01 16:15 UTC_
+_Автоматически собрано из ветки `main`: 2026-12-01 18:12 UTC_
 
 ---
 
@@ -1969,7 +1969,7 @@ def curate_candidates_with_vision(
             }
         )
 
- verdict = call_gemini(parts, temperature=0.15, timeout=180, prefer_vision=True)
+    verdict = call_gemini(parts, temperature=0.15, timeout=180, prefer_vision=True)
     rejected_note = (verdict.get("rejected_summary_ru") or "").strip()
     if rejected_note:
         plan["_rejected_note"] = rejected_note
