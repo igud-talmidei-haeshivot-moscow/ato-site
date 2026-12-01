@@ -393,7 +393,7 @@ def plan_visuals_with_gemini(
     photo_count: int,
     bank_rows: list[dict] | None = None,
 ) -> dict:
-   slot_count = min(max(3, photo_count), 6)
+    slot_count = min(max(3, photo_count), 6)
     catalog_text = format_bank_catalog_for_prompt(bank_rows or [])
     bank_section = ""
     if catalog_text:
