@@ -1,5 +1,5 @@
 # КОНТЕКСТ 4 • БОТ, ПРОМПТЫ И GITHUB ACTIONS (АТО • תשפ״ז)
-_Автоматически собрано из ветки `main`: 2026-12-01 15:54 UTC_
+_Автоматически собрано из ветки `main`: 2026-12-01 16:15 UTC_
 
 ---
 
@@ -861,8 +861,8 @@ def format_bank_catalog_for_prompt(bank_rows: list[dict], max_items: int = 120) 
 
 # ================= GEMINI API (ДИНАМИЧЕСКИЙ ВЫБОР И ПЕРЕБОР СВОБОДНЫХ МОДЕЛЕЙ) =================
 
-def discover_gemini_models() -> list[str]:
-    """Запрашивает у Google API актуальные модели с поддержкой generateContent и сортирует по доступности."""
+def discover_gemini_models(prefer_vision: bool = False) -> list[str]:
+    """Запрашивает у Google API актуальные модели с поддержкой generateContent и сортирует по задаче."""
     candidates: list[str] = []
     if GEMINI_MODEL:
         candidates.append(GEMINI_MODEL)
@@ -882,19 +882,36 @@ def discover_gemini_models() -> list[str]:
         is_omni = "omni" in low
 
         if is_omni:
-            tier = 12  # у omni-моделей на бесплатном ключе нулевая квота (429)
-        elif is_flash and not is_lite and not is_preview and low != "gemini-flash-latest":
-            tier = 60  # быстрые стабильные Flash-модели (например, gemini-3.6-flash)
-        elif is_flash and is_lite and not is_preview:
-            tier = 55  # стабильные Flash-Lite (отдельная квота, отвечают мгновенно)
-        elif low == "gemini-flash-latest":
-            tier = 50
-        elif is_flash and is_preview:
-            tier = 40  # свежие preview Flash / Flash-Lite
-        elif low == "gemini-pro-latest" or (is_pro and not is_preview):
-            tier = 25  # стабильные Pro
+            tier = 10
+        elif prefer_vision:
+            # Для анализа фото ставим полноценные Flash и Pro выше слабых Lite-версий
+            if is_flash and not is_lite and not is_preview and low != "gemini-flash-latest":
+                tier = 70
+            elif low == "gemini-pro-latest" or (is_pro and not is_preview):
+                tier = 65
+            elif is_flash and not is_lite and is_preview:
+                tier = 60
+            elif low == "gemini-flash-latest":
+                tier = 55
+            elif is_pro and is_preview:
+                tier = 50
+            elif is_flash and is_lite and not is_preview:
+                tier = 30
+            else:
+                tier = 20
         else:
-            tier = 15
+            if is_flash and not is_lite and not is_preview and low != "gemini-flash-latest":
+                tier = 60
+            elif is_flash and is_lite and not is_preview:
+                tier = 55
+            elif low == "gemini-flash-latest":
+                tier = 50
+            elif is_flash and is_preview:
+                tier = 40
+            elif low == "gemini-pro-latest" or (is_pro and not is_preview):
+                tier = 25
+            else:
+                tier = 15
         return (tier, name)
 
     try:
@@ -980,8 +997,10 @@ def parse_json_response(text: str) -> dict:
         return json.loads(_repair_json_quotes(raw_json))
 
 
-def call_gemini(parts: list[dict], temperature: float = 0.25, timeout: int = 180) -> dict:
-    models = discover_gemini_models()
+def call_gemini(
+    parts: list[dict], temperature: float = 0.25, timeout: int = 180, prefer_vision: bool = False
+) -> dict:
+    models = discover_gemini_models(prefer_vision=prefer_vision)
     per_model_timeout = min(timeout, 75)
     payload = {
         "contents": [{"parts": parts}],
@@ -1884,23 +1903,24 @@ def curate_candidates_with_vision(
 СУТЬ СТАТЬИ:
 {plan.get("summary", "")}
 
-ПЛАН СЛОТОВ В СТАТЬЕ:
+РАЗДЕЛЫ СТАТЬИ (ориентиры для привязки):
 {slots_desc}
 
-ПРИОРИТЕТ РАЗНООБРАЗИЯ И АРХИВОВ:
-Кандидаты с сайтов «Chabadpedia», «RebbeDrive», «JEM Living Archive», «Chabad.org» и из «Медиатека АТО» — это хасидские фотоархивы. Выбирай кадры с максимальным историческим и смысловым попаданием в статью, причём бери РАЗНООБРАЗНЫЕ фотографии с разных источников (не ограничивайся только «Медиатека АТО», если на сайтах есть отличные редкие кадры по теме!).
+КРИТИЧЕСКИ ВАЖНОЕ ПРАВИЛО ПРОВЕРКИ ИЗОБРАЖЕНИЯ:
+Сначала внимательно рассмотри САМУ КАРТИНКУ глазами, не доверяя имени файла и не подгоняя описание под текст статьи!
+1. Прочитай крупные заголовки на иврите/английском, если они есть на снимке: если на странице написано «בבלי» (Талмуд), это лист Гемары, а НЕ книга «Тания»; если на фото зелёные летние деревья, НЕ пиши «в заснеженном Бруклине»; если люди стоят строем на улице, НЕ пиши «во время учёбы за книгами».
+2. Подпись `caption_ru` пиши СТРОГО по тому, что реально изображено на фотографии. Никогда не выдумывай город издания, год, сезон или событие, которых не видно на кадре или в его точном названии.
+3. Если кадр вообще не подходит ни к одному разделу статьи по реальному содержанию — отклоняй его, а не притягивай за уши.
 
-ЧЕК-ЛИСТ ОТСЕВА (ОТКЛОНЯЙ ТОЛЬКО РЕАЛЬНЫЙ БРАК):
+ЧЕК-ЛИСТ ОТСЕВА:
 1. Нескромные изображения (строго соблюдай стандарты цниюта хасидской ешивы).
-2. Водяные знаки коммерческих стоков (Shutterstock, Getty, iStock, Alamy, Depositphotos) или крупный текст поверх центра фото. Угловая архивная метка «JEM» или «RebbeDrive» в углу кадра ДОПУСТИМА.
-3. Газетные вырезки и страницы сплошного мелкого текста без сюжетной фотографии, размытые/пиксельные кадры, обрезанные головы.
-4. Искажённый ивритский текст или грубые ошибки в святых предметах.
+2. Любые сканы страниц книг, листов Талмуда («בבלי»), газетных полос, документов и сплошного текста без живой фотографии.
+3. Водяные знаки коммерческих стоков (Shutterstock, Getty, iStock, Alamy, Depositphotos) или крупный текст по центру кадра (маленькая угловая отметка «JEM» или «RebbeDrive» в углу допустима).
+4. Размытые кадры, обрезанные лица/головы, искажённый ивритский текст.
 
 ЗАДАЧА:
-ЗАДАЧА:
-Отобрать ровно {photo_count} РАЗНООБРАЗНЫХ фотографий для вёрстки и выбора редактором (если среди кандидатов есть не меньше {photo_count} пригодных кадров без реального брака).
-- Не ограничивайся 2–3 фото: на каждый слот можно и нужно брать 1–2 разных ракурса (например, общий план 770 + портрет или книжный разворот сфарим + фарбренген).
-- Комбинируй прямые исторические кадры (8–10 баллов) и сильные тематические/атмосферные фото из хабадских архивов и общих фотобанков (5–7 баллов). Отсеивай только реальный брак из чек-листа выше.
+Отобрать до {photo_count} РАЗНООБРАЗНЫХ, реально подходящих живых фотографий (фарбренгены, 770, библиотеки сфарим, портреты Ребе, хасидские события, общие фото ешивы) с честными подписями по фактам изображения.
+
 Верни строго JSON:
 {{
   "selected": [
@@ -1949,7 +1969,7 @@ def curate_candidates_with_vision(
             }
         )
 
-    verdict = call_gemini(parts, temperature=0.2, timeout=180)
+ verdict = call_gemini(parts, temperature=0.15, timeout=180, prefer_vision=True)
     rejected_note = (verdict.get("rejected_summary_ru") or "").strip()
     if rejected_note:
         plan["_rejected_note"] = rejected_note
