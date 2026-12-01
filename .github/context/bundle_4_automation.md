@@ -1,5 +1,5 @@
 # КОНТЕКСТ 4 • БОТ, ПРОМПТЫ И GITHUB ACTIONS (АТО • תשפ״ז)
-_Автоматически собрано из ветки `main`: 2026-12-01 15:47 UTC_
+_Автоматически собрано из ветки `main`: 2026-12-01 15:54 UTC_
 
 ---
 
@@ -1837,7 +1837,7 @@ def collect_candidates(plan: dict, bank_rows: list[dict] | None = None, photo_co
     print("Статистика по источникам (до квотирования):", json.dumps(source_stats, ensure_ascii=False))
 
     # Динамическая квотированная сборка в проверку Vision под PHOTO_COUNT
-   web_limit = max(18, photo_count * 4)
+    web_limit = max(18, photo_count * 4)
     gen_limit = max(6, photo_count + 2)
 
     drive_picked = sorted(drive_pool, key=lambda x: -x.get("priority", 1))[:2]
