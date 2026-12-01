@@ -30,8 +30,7 @@ PHOTO_BANK_CSV_URL = os.environ.get("PHOTO_BANK_CSV_URL", "").strip()
 ARTICLE_TITLE = os.environ.get("ARTICLE_TITLE", "").strip()
 ARTICLE_SOURCE = os.environ.get("ARTICLE_SOURCE", "").strip()
 ARTICLE_RUBRIC = os.environ.get("ARTICLE_RUBRIC", "").strip()
-PHOTO_COUNT = max(1, min(6, int(os.environ.get("PHOTO_COUNT", "4") or "4")))
-
+PHOTO_COUNT = max(1, min(10, int(os.environ.get("PHOTO_COUNT", "6") or "6")))
 _PHOTO_BANK_CACHE: list[dict] | None = None
 
 
@@ -394,31 +393,30 @@ def plan_visuals_with_gemini(
     photo_count: int,
     bank_rows: list[dict] | None = None,
 ) -> dict:
-    slot_count = 2 if photo_count <= 3 else 3
+   slot_count = min(max(3, photo_count), 6)
     catalog_text = format_bank_catalog_for_prompt(bank_rows or [])
     bank_section = ""
     if catalog_text:
         bank_section = f"""
-
 ДОСТУПНАЯ СОБСТВЕННАЯ МЕДИАТЕКА ЖУРНАЛА АТО (небольшой локальный архив редакции):
 Указывай номера в `bank_row_ids` (числами без #) ТОЛЬКО если файл из списка ниже напрямую и точно совпадает с конкретным эпизодом статьи. Если точного совпадения нет — оставляй `bank_row_ids: []`, чтобы система нашла свежие фотографии на хабадских сайтах!
 {catalog_text}
 """
 
     prompt = f"""Ты — арт-директор и бильд-редактор хасидского журнала учеников ешивы «Кунтрес Тмимим» (сообщество АТО • Томхей Тмимим Москва, Хабад).
-
-Проанализируй статью и составь точный план подбора фотографий для вёрстки на A4, чтобы материал не выглядел «сухо». Главное — найти редкие, живые и точные фотографии с хабадских фотоархивов (Chabadpedia, RebbeDrive, JEM Living Archive, Chabad.org).
+Проанализируй статью и составь точный план подбора фотографий для вёрстки на A4, чтобы у редактора и верстальщика был богатый выбор живых кадров из хабадских фотоархивов (Chabadpedia, RebbeDrive, JEM Living Archive, Chabad.org).
 
 ДАННЫЕ СТАТЬИ:
 - Название: {title or "(определи из текста)"}
 - Рубрика: {rubric or "Авто"}
 {bank_section}
+
 ПРАВИЛА СОСТАВЛЕНИЯ ЗАПРОСОВ:
-1. В `chabadpedia_he_queries` дай 2–3 точных запроса НА ИВРИТЕ для Chabadpedia. Еврейские даты пиши СТРОГО буквами (гематрией), а не цифрами: "ה' טבת", "דידן נצח", "י\"ט כסלו", "י\"ד כסלו", "הרבי מליובאוויטש", "ספריית אגודת חסידי חב\"ד", "770", "התוועדות".
-2. В `chabadpedia_en_queries` дай 2–3 точных запроса НА АНГЛИЙСКОМ для Chabadpedia (например: "Hey Teves", "5 Tevet", "Didan Notzach", "770", "Chabad Library", "Farbrengen").
-3. В `rebbedrive_queries` дай 3 коротких запроса НА АНГЛИЙСКОМ (1–3 слова) для RebbeDrive, JEM Living Archive и Chabad.org. Обязательно используй ашкеназскую транслитерацию дат и терминов Хабада: "Hey Teves", "Hei Teves", "Didan Notzach", "Seforim", "Yud Tes Kislev", "Farbrengen", "770", "Dollars", "Frierdiker Rebbe".
-4. В `wikimedia_queries` дай 1–2 запроса НА АНГЛИЙСКОМ для исторических мест, городов, старинных книг и свитков.
-5. В `stock_queries` дай 1–2 предметных атмосферных запроса НА АНГЛИЙСКОМ без абстракций (пример: "open antique book warm light", "shabbat candles glowing dark").
+1. В `chabadpedia_he_queries` дай 3 точных запроса НА ИВРИТЕ для Chabadpedia. Еврейские даты пиши СТРОГО буквами (гематрией), а не цифрами: "ה' טבת", "דידן נצח", "י\"ט כסלו", "י\"ד כסלו", "הרבי מליובאוויטש", "ספריית אגודת חסידי חב\"ד", "770", "התוועדות".
+2. В `chabadpedia_en_queries` дай 3 точных запроса НА АНГЛИЙСКОМ для Chabadpedia (например: "Hey Teves", "5 Tevet", "Didan Notzach", "770", "Chabad Library", "Farbrengen").
+3. В `rebbedrive_queries` дай 3 коротких запроса НА АНГЛИЙСКОМ (1–3 слова) для RebbeDrive, JEM Living Archive и Chabad.org. Используй ашкеназскую транслитерацию дат и терминов Хабада: "Hey Teves", "Hei Teves", "Didan Notzach", "Seforim", "Yud Tes Kislev", "Farbrengen", "770", "Dollars", "Frierdiker Rebbe".
+4. В `wikimedia_queries` дай 2 запроса НА АНГЛИЙСКОМ для исторических мест, городов, старинных книг и свитков.
+5. В `stock_queries` дай 2 предметных атмосферных запроса НА АНГЛИЙСКОМ без абстракций (пример: "open antique book warm light", "shabbat candles glowing dark").
 6. В `bank_keywords` пиши 1–2 русских ключевых слова только по узкой теме слота (не пиши общее слово "Ребе", если статья не о конкретном файле из списка).
 7. Подготовь ровно {slot_count} визуальных слота в тексте.
 
@@ -544,7 +542,7 @@ def _fetch_mediawiki_file_infos(
     params = {
         "action": "query",
         "format": "json",
-        "titles": "|".join(file_titles[:12]),
+        "titles": "|".join(file_titles[:20]),
         "prop": "imageinfo",
         "iiprop": "url|size|mime|extmetadata",
         "iiurlwidth": 800,
@@ -933,7 +931,7 @@ def search_chabad_web_archives_batch(slot_queries: list[tuple[int, str]], per_qu
             page.on("response", on_response)
 
             for site in spa_sites:
-                for slot_id, q in slot_queries[:2]:
+               for slot_id, q in slot_queries[:5]:
                     try:
                         net_ctx["source"] = site["name"]
                         net_ctx["base"] = site["base"]
@@ -1162,10 +1160,10 @@ def collect_candidates(plan: dict, bank_rows: list[dict] | None = None, photo_co
         futures = []
         for slot in plan.get("slots", []):
             slot_id = int(slot.get("id", 1))
-            for q in (slot.get("chabadpedia_he_queries") or [])[:2]:
-                futures.append(ex.submit(search_chabadpedia_he, q, slot_id, 4))
-            for q in (slot.get("chabadpedia_en_queries") or [])[:2]:
-                futures.append(ex.submit(search_chabadpedia_en, q, slot_id, 4))
+            for q in (slot.get("chabadpedia_he_queries") or [])[:3]:
+                futures.append(ex.submit(search_chabadpedia_he, q, slot_id, 5))
+            for q in (slot.get("chabadpedia_en_queries") or [])[:3]:
+                futures.append(ex.submit(search_chabadpedia_en, q, slot_id, 5))
             for q in (slot.get("wikimedia_queries") or [])[:2]:
                 futures.append(ex.submit(search_wikimedia, q, slot_id, 4))
             for q in (slot.get("stock_queries") or [])[:2]:
@@ -1186,8 +1184,8 @@ def collect_candidates(plan: dict, bank_rows: list[dict] | None = None, photo_co
     print("Статистика по источникам (до квотирования):", json.dumps(source_stats, ensure_ascii=False))
 
     # Динамическая квотированная сборка в проверку Vision под PHOTO_COUNT
-    web_limit = max(12, photo_count * 4)
-    gen_limit = max(4, photo_count)
+   web_limit = max(18, photo_count * 4)
+    gen_limit = max(6, photo_count + 2)
 
     drive_picked = sorted(drive_pool, key=lambda x: -x.get("priority", 1))[:2]
     web_picked = _round_robin_by_source(chabad_web_pool, limit=web_limit)
@@ -1246,8 +1244,10 @@ def curate_candidates_with_vision(
 4. Искажённый ивритский текст или грубые ошибки в святых предметах.
 
 ЗАДАЧА:
-Подбери {photo_count} ЛУЧШИХ и РАЗНООБРАЗНЫХ фотографий для вёрстки статьи (старайся закрыть все {photo_count} мест, комбинируя прямые исторические кадры 8–10 баллов и сильные атмосферные/тематические фото из хабадских архивов на 6–7 баллов — например, библиотеку сфарим, 770, фарбренген, изучение Торы, исторические снимки Ребе).
-
+ЗАДАЧА:
+Отобрать ровно {photo_count} РАЗНООБРАЗНЫХ фотографий для вёрстки и выбора редактором (если среди кандидатов есть не меньше {photo_count} пригодных кадров без реального брака).
+- Не ограничивайся 2–3 фото: на каждый слот можно и нужно брать 1–2 разных ракурса (например, общий план 770 + портрет или книжный разворот сфарим + фарбренген).
+- Комбинируй прямые исторические кадры (8–10 баллов) и сильные тематические/атмосферные фото из хабадских архивов и общих фотобанков (5–7 баллов). Отсеивай только реальный брак из чек-листа выше.
 Верни строго JSON:
 {{
   "selected": [
