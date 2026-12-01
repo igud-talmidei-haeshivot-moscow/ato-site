@@ -1,5 +1,5 @@
 # КОНТЕКСТ 4 • БОТ, ПРОМПТЫ И GITHUB ACTIONS (АТО • תשפ״ז)
-_Автоматически собрано из ветки `main`: 2026-12-01 15:37 UTC_
+_Автоматически собрано из ветки `main`: 2026-12-01 15:47 UTC_
 
 ---
 
@@ -1046,7 +1046,7 @@ def plan_visuals_with_gemini(
     photo_count: int,
     bank_rows: list[dict] | None = None,
 ) -> dict:
-   slot_count = min(max(3, photo_count), 6)
+    slot_count = min(max(3, photo_count), 6)
     catalog_text = format_bank_catalog_for_prompt(bank_rows or [])
     bank_section = ""
     if catalog_text:
