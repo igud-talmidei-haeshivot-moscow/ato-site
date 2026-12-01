@@ -1316,7 +1316,7 @@ def curate_candidates_with_vision(
             }
         )
 
- verdict = call_gemini(parts, temperature=0.15, timeout=180, prefer_vision=True)
+    verdict = call_gemini(parts, temperature=0.15, timeout=180, prefer_vision=True)
     rejected_note = (verdict.get("rejected_summary_ru") or "").strip()
     if rejected_note:
         plan["_rejected_note"] = rejected_note
