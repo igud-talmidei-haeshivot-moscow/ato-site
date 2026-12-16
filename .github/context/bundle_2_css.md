@@ -1,5 +1,5 @@
 # КОНТЕКСТ 2 • СТИЛИ CSS (АТО • תשפ״ז)
-_Автоматически собрано из ветки `main`: 2026-12-16 07:53 UTC_
+_Автоматически собрано из ветки `main`: 2026-12-16 07:55 UTC_
 
 ---
 
@@ -387,7 +387,7 @@ h1 {
   background-color: var(--bg-surface);
   font-family: 'Inter', sans-serif;
   font-size: 0.93rem;
-  min-width: 260px;
+  min-width: 300px;
   color: var(--navy-deep);
   transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
@@ -2541,7 +2541,7 @@ body.player-open footer {
 .legal-modal {
   position: fixed;
   inset: 0;
-  z-index: 1200;
+  z-index: 2500;
   background-color: rgba(7, 22, 43, 0.78);
   backdrop-filter: blur(4px);
   display: flex;
