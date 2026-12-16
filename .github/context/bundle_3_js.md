@@ -1,5 +1,5 @@
 # КОНТЕКСТ 3 • ЛОГИКА APP.JS (АТО • תשפ״ז)
-_Автоматически собрано из ветки `main`: 2026-12-16 09:01 UTC_
+_Автоматически собрано из ветки `main`: 2026-12-16 09:06 UTC_
 
 ---
 
@@ -13,6 +13,7 @@ const NIGUNIM_CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vTAAuPF
 const PATRONS_CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vTAAuPFgjW2LESsVaPw7HYqytvR-3uGhouUlH-0jDbw6sz_UMrWhK2vWi5tBBh4Re17DeG-6mzIcQmT/pub?gid=654627083&single=true&output=csv";
 const NEWS_CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vTAAuPFgjW2LESsVaPw7HYqytvR-3uGhouUlH-0jDbw6sz_UMrWhK2vWi5tBBh4Re17DeG-6mzIcQmT/pub?gid=948146673&single=true&output=csv";
 const QUOTES_CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vTAAuPFgjW2LESsVaPw7HYqytvR-3uGhouUlH-0jDbw6sz_UMrWhK2vWi5tBBh4Re17DeG-6mzIcQmT/pub?gid=1487106234&single=true&output=csv";
+const QUIZZES_CSV_URL = "https://docs.google.com/spreadsheets/d/1LfdjFX7AtPS-s8mzWMTcWnDHw6ABnSsO6uHakRDrdG4/gviz/tq?tqx=out:csv&sheet=Quizzes";
 const DONATION_URL = "https://t.me/ATO_Moscow";
 // ===========================================================
 
@@ -89,6 +90,15 @@ function closePdfReader() {
 function handleHashNavigation() {
   const hash = window.location.hash.replace(/^#/, "").trim();
   if (!hash) return;
+
+  if (/^quizzes$/i.test(hash)) {
+    currentMode = "QUIZZES";
+    const quizzesBtn = document.querySelector('#mainTabs [data-mode="QUIZZES"]');
+    setActiveButton(quizzesBtn);
+    renderRubricSubBar(allArticles);
+    renderContent();
+    return;
+  }
 
   const issueMatch = hash.match(/^issue-(\d+)$/i);
   if (issueMatch) {
@@ -266,7 +276,7 @@ function setActiveButton(targetBtn) {
   document.querySelectorAll("#mainTabs .filter-btn").forEach(b => b.classList.remove("active"));
   if (targetBtn) targetBtn.classList.add("active");
   const searchEl = document.getElementById("searchInput");
-  searchEl.style.display = (currentMode === "DONATE" || currentMode === "ABOUT") ? "none" : "block";
+  searchEl.style.display = (currentMode === "DONATE" || currentMode === "ABOUT" || currentMode === "QUIZZES") ? "none" : "block";
   if (currentMode === "NIGUNIM") {
     searchEl.placeholder = "Поиск нигуна по названию или тому...";
   } else {
@@ -1660,6 +1670,11 @@ function renderContent() {
     return;
   }
 
+  if (currentMode === "QUIZZES") {
+    renderQuizzesSection(area);
+    return;
+  }
+
   if (sheetsLoadFailed) {
     area.innerHTML = '<div class="status-box">Не удалось загрузить данные. Проверьте публикацию листов в интернет.</div>';
     return;
@@ -1976,61 +1991,160 @@ async function loadMoscowZmanim() {
 
 document.getElementById("searchInput").addEventListener("input", renderContent);
 
-// ================= ВИКТОРИНА НЕДЕЛЬНОЙ ГЛАВЫ =================
+// ================= ВИКТОРИНА НЕДЕЛЬНОЙ ГЛАВЫ И ТЕСТЫ =================
+const DEFAULT_QUIZ_CATEGORIES = ["Недельные главы", "Сихот Ребе"];
+const DEFAULT_QUIZ_LEVELS = ["Лёгкий", "Сложный"];
+
 const quizState = {
-  data: null,
-  tier: "easy",
+  items: [],
+  loading: true,
+  category: "Недельные главы",
+  topic: "",
+  level: "Лёгкий",
   index: 0,
   score: 0,
   selectedIndex: null,
   finished: false
 };
 
-async function loadParshaQuiz() {
-  const slot = document.getElementById("parshaQuizSlot");
-  if (!slot) return;
-  try {
-    const res = await fetch("data/quiz.json");
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = await res.json();
-    if (!data || !data.tiers || !data.tiers.easy || !data.tiers.hard) return;
-    quizState.data = data;
-    renderParshaQuiz();
-  } catch (err) {
-    console.warn("Викторина недели недоступна:", err);
+function parseCorrectOptionIndex(val) {
+  const clean = String(val || "").trim().toUpperCase();
+  const map = { A: 0, B: 1, C: 2, D: 3, "А": 0, "Б": 1, "В": 2, "Г": 3 };
+  if (clean in map) return map[clean];
+  const num = parseInt(clean, 10);
+  if (!Number.isNaN(num) && num >= 0 && num <= 3) return num;
+  return 0;
+}
+
+function normalizeQuizItem(raw) {
+  if (!raw) return null;
+  const question = (raw.question || "").trim();
+  const options = Array.isArray(raw.options)
+    ? raw.options.map(o => String(o || "").trim()).filter(Boolean)
+    : [raw.option_a, raw.option_b, raw.option_c, raw.option_d].map(o => String(o || "").trim()).filter(Boolean);
+  if (!question || options.length < 2) return null;
+
+  const rawLevel = (raw.level || "Лёгкий").trim();
+  const level = /слож/i.test(rawLevel) ? "Сложный" : "Лёгкий";
+
+  return {
+    category: (raw.category || "Недельные главы").trim(),
+    topic: (raw.topic || "Вайигаш").trim(),
+    level,
+    question,
+    options,
+    correctIndex: typeof raw.correctIndex === "number" ? raw.correctIndex : parseCorrectOptionIndex(raw.correct),
+    source: (raw.source || "").trim(),
+    explanation: (raw.explanation || "").trim()
+  };
+}
+
+function getQuizCategories() {
+  const fromData = [...new Set(quizState.items.map(i => i.category).filter(Boolean))];
+  const merged = [...DEFAULT_QUIZ_CATEGORIES];
+  fromData.forEach(c => {
+    if (!merged.includes(c)) merged.push(c);
+  });
+  return merged;
+}
+
+function getQuizTopics(category) {
+  return [...new Set(
+    quizState.items
+      .filter(i => i.category === category)
+      .map(i => i.topic)
+      .filter(Boolean)
+  )];
+}
+
+function ensureValidQuizSelection() {
+  const topics = getQuizTopics(quizState.category);
+  if (topics.length === 0) {
+    quizState.topic = "";
+  } else if (!topics.includes(quizState.topic)) {
+    quizState.topic = topics[0];
   }
 }
 
-function switchQuizTier(tierKey) {
-  if (!quizState.data || !quizState.data.tiers[tierKey]) return;
-  quizState.tier = tierKey;
+async function loadParshaQuiz() {
+  quizState.loading = true;
+  let items = [];
+
+  try {
+    const csvText = await fetchSheetText(QUIZZES_CSV_URL, "quizzes");
+    const rows = parseCSV(csvText);
+    items = rows.slice(1)
+      .map(r => normalizeQuizItem({
+        category: r[0],
+        topic: r[1],
+        level: r[2],
+        question: r[3],
+        option_a: r[4],
+        option_b: r[5],
+        option_c: r[6],
+        option_d: r[7],
+        correct: r[8],
+        source: r[9],
+        explanation: r[10]
+      }))
+      .filter(Boolean);
+  } catch (err) {
+    console.warn("Quizzes Google Sheet unavailable, falling back to data/quiz.json:", err);
+  }
+
+  if (items.length === 0) {
+    try {
+      const res = await fetch("data/quiz.json");
+      if (res.ok) {
+        const data = await res.json();
+        const rawList = Array.isArray(data.items) ? data.items : [];
+        items = rawList.map(normalizeQuizItem).filter(Boolean);
+      }
+    } catch (jsonErr) {
+      console.warn("data/quiz.json fallback failed:", jsonErr);
+    }
+  }
+
+  quizState.items = items;
+  quizState.loading = false;
+  ensureValidQuizSelection();
+
+  if (currentMode === "QUIZZES") {
+    renderContent();
+  }
+}
+
+function resetQuizProgress() {
   quizState.index = 0;
   quizState.score = 0;
   quizState.selectedIndex = null;
   quizState.finished = false;
-  renderParshaQuiz();
 }
 
 function getQuizVerdict(score, total) {
   const ratio = total > 0 ? score / total : 0;
-  if (ratio === 1) return "Безупречно! Глубокое понимание недельной главы и источников.";
-  if (ratio >= 0.8) return "Отличный результат! Уверенное знание комментариев и деталей главы.";
+  if (ratio === 1) return "Безупречно! Глубокое понимание темы и первоисточников.";
+  if (ratio >= 0.8) return "Отличный результат! Уверенное знание деталей и комментариев.";
   if (ratio >= 0.6) return "Хороший уровень! Осталось освежить пару тонкостей в источниках.";
   return "Отличный повод заглянуть в главу с комментарием Раши и сихот Ребе.";
 }
 
-function renderParshaQuiz() {
-  const slot = document.getElementById("parshaQuizSlot");
-  if (!slot || !quizState.data) return;
+function renderQuizzesSection(area) {
+  if (!area) return;
 
-  const data = quizState.data;
-  const tierObj = data.tiers[quizState.tier];
-  const questions = Array.isArray(tierObj.questions) ? tierObj.questions : [];
-  if (questions.length === 0) return;
+  if (quizState.loading && quizState.items.length === 0) {
+    area.innerHTML = '<div class="status-box">Загрузка тестов...</div>';
+    return;
+  }
+
+  ensureValidQuizSelection();
+
+  const shell = document.createElement("div");
+  shell.className = "quizzes-shell";
 
   const card = document.createElement("section");
   card.className = "parsha-quiz-card";
-  card.setAttribute("aria-label", `Викторина недели: ${data.parsha}`);
+  card.setAttribute("aria-label", "Тесты сообщества АТО");
 
   const header = document.createElement("div");
   header.className = "quiz-header";
@@ -2043,40 +2157,112 @@ function renderParshaQuiz() {
   const diamond = document.createElement("span");
   diamond.className = "diamond";
   const eyebrowText = document.createElement("span");
-  eyebrowText.textContent = "Викторина недели • " + tierObj.subtitle;
+  eyebrowText.textContent = quizState.level === "Сложный"
+    ? "Раши, Мидраши и сихот Ребе"
+    : "Пшат и комментарий Раши";
   eyebrow.append(diamond, eyebrowText);
 
   const headingRow = document.createElement("div");
   headingRow.className = "quiz-heading-row";
   const heading = document.createElement("h2");
   heading.className = "quiz-heading";
-  heading.textContent = `Глава ${data.parsha}`;
-  const ref = document.createElement("span");
-  ref.className = "quiz-parsha-ref";
-  ref.textContent = data.parshaRef || "";
-  headingRow.append(heading, ref);
+  heading.textContent = quizState.topic
+    ? `${quizState.category}: ${quizState.topic}`
+    : quizState.category;
+  headingRow.appendChild(heading);
 
   titleGroup.append(eyebrow, headingRow);
 
   const toggle = document.createElement("div");
   toggle.className = "quiz-tier-toggle";
   toggle.setAttribute("role", "tablist");
-  toggle.setAttribute("aria-label", "Уровень сложности викторины");
+  toggle.setAttribute("aria-label", "Уровень сложности теста");
 
-  ["easy", "hard"].forEach((key) => {
-    const t = data.tiers[key];
+  DEFAULT_QUIZ_LEVELS.forEach((lvl) => {
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = quizState.tier === key ? "quiz-tier-btn active" : "quiz-tier-btn";
-    btn.textContent = t.label;
+    btn.className = quizState.level === lvl ? "quiz-tier-btn active" : "quiz-tier-btn";
+    btn.textContent = lvl;
     btn.setAttribute("role", "tab");
-    btn.setAttribute("aria-selected", quizState.tier === key ? "true" : "false");
-    btn.onclick = () => switchQuizTier(key);
+    btn.setAttribute("aria-selected", quizState.level === lvl ? "true" : "false");
+    btn.onclick = () => {
+      quizState.level = lvl;
+      resetQuizProgress();
+      renderQuizzesSection(area);
+    };
     toggle.appendChild(btn);
   });
 
   header.append(titleGroup, toggle);
   card.appendChild(header);
+
+  const controlsBar = document.createElement("div");
+  controlsBar.className = "quiz-controls-bar";
+
+  const catRow = document.createElement("div");
+  catRow.className = "quiz-category-tabs";
+  const catLabel = document.createElement("span");
+  catLabel.className = "quiz-control-label";
+  catLabel.textContent = "Раздел:";
+  catRow.appendChild(catLabel);
+
+  getQuizCategories().forEach((cat) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = quizState.category === cat ? "quiz-cat-btn active" : "quiz-cat-btn";
+    btn.textContent = cat;
+    btn.onclick = () => {
+      quizState.category = cat;
+      ensureValidQuizSelection();
+      resetQuizProgress();
+      renderQuizzesSection(area);
+    };
+    catRow.appendChild(btn);
+  });
+  controlsBar.appendChild(catRow);
+
+  const topics = getQuizTopics(quizState.category);
+  if (topics.length > 0) {
+    const topicRow = document.createElement("div");
+    topicRow.className = "quiz-topic-pills";
+    const topicLabel = document.createElement("span");
+    topicLabel.className = "quiz-control-label";
+    topicLabel.textContent = quizState.category === "Недельные главы" ? "Глава:" : "Тема:";
+    topicRow.appendChild(topicLabel);
+
+    topics.forEach((t) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = quizState.topic === t ? "quiz-topic-btn active" : "quiz-topic-btn";
+      btn.textContent = t;
+      btn.onclick = () => {
+        quizState.topic = t;
+        resetQuizProgress();
+        renderQuizzesSection(area);
+      };
+      topicRow.appendChild(btn);
+    });
+    controlsBar.appendChild(topicRow);
+  }
+
+  card.appendChild(controlsBar);
+
+  const questions = quizState.items.filter(i =>
+    i.category === quizState.category &&
+    (!quizState.topic || i.topic === quizState.topic) &&
+    i.level === quizState.level
+  );
+
+  if (questions.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "quiz-empty-state";
+    empty.textContent = `В разделе «${quizState.category}» (${quizState.level}) пока нет вопросов. Новые тесты можно добавить на лист Quizzes в таблице АТО.`;
+    card.appendChild(empty);
+    shell.appendChild(card);
+    area.innerHTML = "";
+    area.appendChild(shell);
+    return;
+  }
 
   if (quizState.finished) {
     const resultBox = document.createElement("div");
@@ -2089,7 +2275,7 @@ function renderParshaQuiz() {
     scoreMain.className = "quiz-score-main";
     const scoreLabel = document.createElement("div");
     scoreLabel.className = "quiz-score-label";
-    scoreLabel.textContent = `Уровень: ${tierObj.label}`;
+    scoreLabel.textContent = `Уровень: ${quizState.level}`;
     const scoreValue = document.createElement("div");
     scoreValue.className = "quiz-score-value";
     scoreValue.textContent = `${quizState.score} из ${questions.length}`;
@@ -2102,8 +2288,9 @@ function renderParshaQuiz() {
     banner.append(scoreMain, verdict);
     resultBox.appendChild(banner);
 
-    const shareUrl = `${window.location.origin}${window.location.pathname}`;
-    const shareText = `Викторина АТО по главе ${data.parsha} (${tierObj.label}): мой результат — ${quizState.score} из ${questions.length}!`;
+    const shareUrl = `${window.location.origin}${window.location.pathname}#quizzes`;
+    const topicLabelText = quizState.topic ? `${quizState.category} — ${quizState.topic}` : quizState.category;
+    const shareText = `Тест АТО (${topicLabelText}, уровень «${quizState.level}»): мой результат — ${quizState.score} из ${questions.length}!`;
 
     const actions = document.createElement("div");
     actions.className = "quiz-result-actions";
@@ -2136,21 +2323,29 @@ function renderParshaQuiz() {
     retryBtn.type = "button";
     retryBtn.className = "quote-btn";
     retryBtn.textContent = "Пройти снова";
-    retryBtn.onclick = () => switchQuizTier(quizState.tier);
+    retryBtn.onclick = () => {
+      resetQuizProgress();
+      renderQuizzesSection(area);
+    };
 
-    const otherKey = quizState.tier === "easy" ? "hard" : "easy";
+    const otherLevel = quizState.level === "Лёгкий" ? "Сложный" : "Лёгкий";
     const otherBtn = document.createElement("button");
     otherBtn.type = "button";
     otherBtn.className = "quote-btn primary";
-    otherBtn.textContent = `Уровень «${data.tiers[otherKey].label}» →`;
-    otherBtn.onclick = () => switchQuizTier(otherKey);
+    otherBtn.textContent = `Уровень «${otherLevel}» →`;
+    otherBtn.onclick = () => {
+      quizState.level = otherLevel;
+      resetQuizProgress();
+      renderQuizzesSection(area);
+    };
 
     actions.append(tgLink, copyBtn, retryBtn, otherBtn);
     resultBox.appendChild(actions);
 
     card.appendChild(resultBox);
-    slot.innerHTML = "";
-    slot.appendChild(card);
+    shell.appendChild(card);
+    area.innerHTML = "";
+    area.appendChild(shell);
     return;
   }
 
@@ -2176,6 +2371,20 @@ function renderParshaQuiz() {
   const qText = document.createElement("div");
   qText.className = "quiz-question-text";
   qText.textContent = currentQ.question;
+
+  card.append(metaBar, progressTrack, qText);
+
+  if (currentQ.source) {
+    const spoiler = document.createElement("details");
+    spoiler.className = "quiz-source-spoiler";
+    const summary = document.createElement("summary");
+    summary.textContent = "Источник";
+    const spoilerBody = document.createElement("div");
+    spoilerBody.className = "quiz-source-spoiler-body";
+    spoilerBody.textContent = currentQ.source;
+    spoiler.append(summary, spoilerBody);
+    card.appendChild(spoiler);
+  }
 
   const optionsWrap = document.createElement("div");
   optionsWrap.className = "quiz-options";
@@ -2209,12 +2418,12 @@ function renderParshaQuiz() {
       if (idx === currentQ.correctIndex) {
         quizState.score += 1;
       }
-      renderParshaQuiz();
+      renderQuizzesSection(area);
     };
     optionsWrap.appendChild(optBtn);
   });
 
-  card.append(metaBar, progressTrack, qText, optionsWrap);
+  card.appendChild(optionsWrap);
 
   if (answered) {
     const isCorrect = quizState.selectedIndex === currentQ.correctIndex;
@@ -2229,11 +2438,14 @@ function renderParshaQuiz() {
     fbText.className = "quiz-feedback-text";
     fbText.textContent = currentQ.explanation;
 
-    const fbSource = document.createElement("div");
-    fbSource.className = "quiz-source-line";
-    fbSource.textContent = `Источник: ${currentQ.source}`;
+    fb.append(fbStatus, fbText);
 
-    fb.append(fbStatus, fbText, fbSource);
+    if (currentQ.source) {
+      const fbSource = document.createElement("div");
+      fbSource.className = "quiz-source-line";
+      fbSource.textContent = `Источник: ${currentQ.source}`;
+      fb.appendChild(fbSource);
+    }
 
     const footerActions = document.createElement("div");
     footerActions.className = "quiz-footer-actions";
@@ -2249,15 +2461,16 @@ function renderParshaQuiz() {
         quizState.index += 1;
         quizState.selectedIndex = null;
       }
-      renderParshaQuiz();
+      renderQuizzesSection(area);
     };
     footerActions.appendChild(nextBtn);
 
     card.append(fb, footerActions);
   }
 
-  slot.innerHTML = "";
-  slot.appendChild(card);
+  shell.appendChild(card);
+  area.innerHTML = "";
+  area.appendChild(shell);
 }
 
 init();
