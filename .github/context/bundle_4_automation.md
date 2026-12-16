@@ -1,5 +1,5 @@
 # КОНТЕКСТ 4 • БОТ, ПРОМПТЫ И GITHUB ACTIONS (АТО • תשפ״ז)
-_Автоматически собрано из ветки `main`: 2026-12-16 09:06 UTC_
+_Автоматически собрано из ветки `main`: 2026-12-16 09:27 UTC_
 
 ---
 
@@ -2892,7 +2892,7 @@ on:
           - 'Суть Томима'
           - 'Нигун месяца'
           - 'Статьи от учеников ешивы'
-    photo_count:
+      photo_count:
         description: 'Сколько фото отобрать'
         required: false
         type: choice
@@ -2927,6 +2927,7 @@ jobs:
           TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
           TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
           PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+          UNSPLASH_ACCESS_KEY: ${{ secrets.UNSPLASH_ACCESS_KEY }}
           PHOTO_BANK_CSV_URL: ${{ secrets.PHOTO_BANK_CSV_URL }}
           ARTICLE_TITLE: ${{ github.event.inputs.article_title }}
           ARTICLE_SOURCE: ${{ github.event.inputs.article_source }}
