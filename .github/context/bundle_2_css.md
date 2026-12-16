@@ -1,5 +1,5 @@
 # КОНТЕКСТ 2 • СТИЛИ CSS (АТО • תשפ״ז)
-_Автоматически собрано из ветки `main`: 2026-12-16 08:58 UTC_
+_Автоматически собрано из ветки `main`: 2026-12-16 09:01 UTC_
 
 ---
 
@@ -3206,6 +3206,127 @@ body.player-open footer {
     flex: 1 1 auto;
     text-align: center;
   }
+}
+
+/* ================= ВКЛАДКА ТЕСТЫ (КАТЕГОРИИ, ТЕМЫ, СПОЙЛЕР ИСТОЧНИКА) ================= */
+.quizzes-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.quizzes-shell .parsha-quiz-card {
+  margin-top: 0;
+}
+
+.quiz-controls-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  padding-bottom: 0.75rem;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.quiz-category-tabs,
+.quiz-topic-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.quiz-control-label {
+  font-family: 'Oswald', sans-serif;
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+  margin-right: 0.25rem;
+}
+
+.quiz-cat-btn,
+.quiz-topic-btn {
+  border: 1.5px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+  color: var(--navy-deep);
+  font-family: 'Inter', sans-serif;
+  font-size: 0.84rem;
+  font-weight: 600;
+  padding: 0.35rem 0.8rem;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.18s ease;
+}
+
+.quiz-cat-btn:hover:not(.active),
+.quiz-topic-btn:hover:not(.active) {
+  border-color: var(--blue-accent);
+  color: var(--blue-accent);
+}
+
+.quiz-cat-btn.active {
+  background-color: var(--blue-accent);
+  border-color: var(--blue-accent);
+  color: #FFFFFF;
+}
+
+.quiz-topic-btn.active {
+  background-color: var(--navy-deep);
+  border-color: var(--navy-deep);
+  color: #FFFFFF;
+}
+
+.quiz-source-spoiler {
+  background-color: #F4F8FE;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  padding: 0.4rem 0.75rem;
+  font-size: 0.84rem;
+  color: var(--navy-mid);
+}
+
+.quiz-source-spoiler summary {
+  cursor: pointer;
+  font-family: 'Oswald', sans-serif;
+  font-size: 0.82rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--blue-accent);
+  user-select: none;
+  list-style: none;
+}
+
+.quiz-source-spoiler summary::-webkit-details-marker {
+  display: none;
+}
+
+.quiz-source-spoiler summary::after {
+  content: " ▾";
+  font-size: 0.78rem;
+}
+
+.quiz-source-spoiler[open] summary::after {
+  content: " ▴";
+}
+
+.quiz-source-spoiler-body {
+  margin-top: 0.38rem;
+  padding-top: 0.38rem;
+  border-top: 1px dashed var(--border-subtle);
+  font-weight: 500;
+  color: var(--navy-deep);
+}
+
+.quiz-empty-state {
+  background-color: #F8FBFF;
+  border: 1.5px dashed var(--border-subtle);
+  border-radius: 12px;
+  padding: 1.4rem 1.2rem;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 0.94rem;
 }
 
 ```
