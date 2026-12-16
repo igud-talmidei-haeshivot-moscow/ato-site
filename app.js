@@ -1750,20 +1750,40 @@ const filtered = allArticles.filter(item => {
   filtered.forEach((item, idx) => grid.appendChild(buildCardElement(item, false, idx)));
   area.appendChild(grid);
 }
+async function fetchSheetText(url, cacheKey) {
+  try {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const text = await res.text();
+    try { localStorage.setItem(`ato_cache_${cacheKey}`, text); } catch (_) {}
+    return text;
+  } catch (err) {
+    try {
+      const cached = localStorage.getItem(`ato_cache_${cacheKey}`);
+      if (cached) return cached;
+    } catch (_) {}
+    throw err;
+  }
+}
+
 async function init() {
   const area = document.getElementById("contentArea");
+  setupFilters(allArticles);
 
   try {
-    const [resArticles, resIssues, resPatrons, resNews, resNigunim] = await Promise.all([
-      fetch(ARTICLES_CSV_URL),
-      fetch(ISSUES_CSV_URL),
-      fetch(PATRONS_CSV_URL),
-      fetch(NEWS_CSV_URL),
-      fetch(NIGUNIM_CSV_URL)
+    const settled = await Promise.allSettled([
+      fetchSheetText(ARTICLES_CSV_URL, "articles"),
+      fetchSheetText(ISSUES_CSV_URL, "issues"),
+      fetchSheetText(PATRONS_CSV_URL, "patrons"),
+      fetchSheetText(NEWS_CSV_URL, "news"),
+      fetchSheetText(NIGUNIM_CSV_URL, "nigunim")
     ]);
+    const [sArticles, sIssues, sPatrons, sNews, sNigunim] = settled;
+    const anyLoaded = settled.some(r => r.status === "fulfilled");
+    if (!anyLoaded) throw new Error("All Google Sheets CSV fetches failed");
 
- if (resArticles.ok) {
-      const rows = parseCSV(await resArticles.text());
+ if (sArticles.status === "fulfilled") {
+      const rows = parseCSV(sArticles.value);
       allArticles = rows.slice(1)
         .filter(r => r[0])
         .map((r, i) => ({
@@ -1778,8 +1798,8 @@ async function init() {
         }));
     }
 
-    if (resIssues.ok) {
-      const rows = parseCSV(await resIssues.text());
+    if (sIssues.status === "fulfilled") {
+      const rows = parseCSV(sIssues.value);
       allIssues = rows.slice(1)
         .filter(r => r[0])
         .map((r, i) => ({
@@ -1793,8 +1813,8 @@ async function init() {
         }));
     }
     
-    if (resPatrons.ok) {
-      const rows = parseCSV(await resPatrons.text());
+    if (sPatrons.status === "fulfilled") {
+      const rows = parseCSV(sPatrons.value);
       allPatrons = rows.slice(1)
         .filter(r => r[0])
         .map(r => ({
@@ -1804,8 +1824,8 @@ async function init() {
         }));
     }
 
-    if (resNews.ok) {
-      const rows = parseCSV(await resNews.text());
+    if (sNews.status === "fulfilled") {
+      const rows = parseCSV(sNews.value);
       allNews = rows.slice(1)
         .filter(r => r[0] || r[1])
         .map(r => ({
@@ -1818,8 +1838,8 @@ async function init() {
         }));
     }
 
-    if (resNigunim.ok) {
-      const rows = parseCSV(await resNigunim.text());
+    if (sNigunim.status === "fulfilled") {
+      const rows = parseCSV(sNigunim.value);
       allNigunim = rows.slice(1)
         .filter(r => r[0] && r[2])
         .map((r, i) => ({
@@ -1834,9 +1854,9 @@ async function init() {
 
     let manualQuotes = [];
     if (QUOTES_CSV_URL) {
-      const resQuotes = await fetch(QUOTES_CSV_URL);
-      if (resQuotes.ok) {
-        const rows = parseCSV(await resQuotes.text());
+      try {
+        const qText = await fetchSheetText(QUOTES_CSV_URL, "quotes");
+        const rows = parseCSV(qText);
         manualQuotes = rows.slice(1)
           .filter(r => r[0])
           .map((r, i) => ({
@@ -1846,6 +1866,8 @@ async function init() {
             title: r[1] || "Статья АТО",
             link: r[2] || ""
           }));
+      } catch (qErr) {
+        console.warn("Quotes CSV unavailable:", qErr);
       }
     }
 allQuotes = buildQuotesPool(manualQuotes, allArticles);
@@ -2067,6 +2089,7 @@ const LEGAL_DOCUMENTS = {
     bodyEl.innerHTML = doc.html;
     modal.classList.add("open");
     document.body.style.overflow = "hidden";
+    if (closeBtn) closeBtn.focus();
   };
 
   const closeLegalDoc = () => {
