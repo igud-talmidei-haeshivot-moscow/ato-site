@@ -1,5 +1,5 @@
 # КОНТЕКСТ 4 • БОТ, ПРОМПТЫ И GITHUB ACTIONS (АТО • תשפ״ז)
-_Автоматически собрано из ветки `main`: 2026-12-16 09:42 UTC_
+_Автоматически собрано из ветки `main`: 2026-12-16 09:52 UTC_
 
 ---
 
@@ -857,6 +857,7 @@ TG_CHAT_ID = os.environ.get("TG_CHAT_ID", "").strip()
 
 # Опциональные расширения
 PEXELS_API_KEY = os.environ.get("PEXELS_API_KEY", "").strip()
+UNSPLASH_ACCESS_KEY = os.environ.get("UNSPLASH_ACCESS_KEY", "").strip()
 PHOTO_BANK_CSV_URL = os.environ.get("PHOTO_BANK_CSV_URL", "").strip()
 
 ARTICLE_TITLE = os.environ.get("ARTICLE_TITLE", "").strip()
@@ -1049,7 +1050,7 @@ def discover_gemini_models(prefer_vision: bool = False) -> list[str]:
     skip_words = (
         "tts", "audio", "image", "imagen", "veo", "embedding",
         "aqa", "live", "robotics", "computer-use", "deep-research",
-        "bisect", "1.0", "2.0", "2.5", "pro-vision",
+        "bisect", "1.0", "2.0", "pro-vision",
     )
 
     def _model_rank(name: str) -> tuple[int, str]:
@@ -1180,7 +1181,7 @@ def call_gemini(
     parts: list[dict], temperature: float = 0.25, timeout: int = 180, prefer_vision: bool = False
 ) -> dict:
     models = discover_gemini_models(prefer_vision=prefer_vision)
-    per_model_timeout = min(timeout, 75)
+    per_model_timeout = min(timeout, 120)
     payload = {
         "contents": [{"parts": parts}],
         "generationConfig": {
@@ -1393,7 +1394,7 @@ def _fetch_mediawiki_file_infos(
     params = {
         "action": "query",
         "format": "json",
-        "titles": "|".join(file_titles[:20]),
+        "titles": "|".join(file_titles[:30]),
         "prop": "imageinfo",
         "iiprop": "url|size|mime|extmetadata",
         "iiurlwidth": 800,
@@ -1455,7 +1456,7 @@ def search_mediawiki_archive(
     source_label: str,
     query: str,
     slot_id: int,
-    limit: int = 5,
+    limit: int = 10,
     min_width: int = 500,
     min_height: int = 350,
     is_chabad_archive: bool = False,
@@ -1473,7 +1474,7 @@ def search_mediawiki_archive(
                 "list": "search",
                 "srsearch": query,
                 "srnamespace": 6,
-                "srlimit": limit,
+                "srlimit": max(limit, 10),
             },
             headers={"User-Agent": USER_AGENT},
             timeout=16,
@@ -1501,9 +1502,9 @@ def search_mediawiki_archive(
                     "generator": "search",
                     "gsrsearch": query,
                     "gsrnamespace": 0,
-                    "gsrlimit": 5,
+                    "gsrlimit": 8,
                     "prop": "images",
-                    "imlimit": 25,
+                    "imlimit": 30,
                 },
                 headers={"User-Agent": USER_AGENT},
                 timeout=16,
@@ -1518,7 +1519,7 @@ def search_mediawiki_archive(
                             if ft not in embedded_files:
                                 embedded_files.append(ft)
                 article_results = _fetch_mediawiki_file_infos(
-                    api_url, source_label, embedded_files[:20], slot_id, min_width, min_height, True
+                    api_url, source_label, embedded_files[:30], slot_id, min_width, min_height, True
                 )
         except Exception as exc:
             print(f"Предупреждение {source_label} NS0 ({query}): {exc}")
@@ -1526,7 +1527,7 @@ def search_mediawiki_archive(
         seen_article_urls = {it["full_url"] for it in article_results}
         results = article_results + [it for it in results if it["full_url"] not in seen_article_urls]
 
-    return results[: max(limit, 8)]
+    return results[: max(limit, 15)]
 
 
 def search_chabadpedia_he(query: str, slot_id: int, limit: int = 5) -> list[dict]:
@@ -1637,7 +1638,7 @@ def _search_chabad_org_http(query: str) -> list[dict]:
             full_link = urljoin("https://www.chabad.org", m.group(1))
             if full_link not in article_links:
                 article_links.append(full_link)
-            if len(article_links) >= 3:
+            if len(article_links) >= 6:
                 break
 
         for art_url in article_links:
@@ -1697,7 +1698,7 @@ def _extract_images_from_browser_page(page) -> list[dict]:
     )
 
 
-def search_chabad_web_archives_batch(slot_queries: list[tuple[int, str]], per_query_limit: int = 3) -> list[dict]:
+def search_chabad_web_archives_batch(slot_queries: list[tuple[int, str]], per_query_limit: int = 6) -> list[dict]:
     """Ищет фото Ребе на RebbeDrive, JEM Living Archive и Chabad.org."""
     if not slot_queries:
         return []
@@ -1731,7 +1732,7 @@ def search_chabad_web_archives_batch(slot_queries: list[tuple[int, str]], per_qu
         return True
 
    # 1. Быстрый поиск по Chabad.org (до 6 запросов)
-    for slot_id, q in slot_queries[:6]:
+    for slot_id, q in slot_queries:
         for it in _search_chabad_org_http(q)[:per_query_limit]:
             register_hit("Chabad.org", "https://www.chabad.org", slot_id, q, it)
 
@@ -1782,15 +1783,15 @@ def search_chabad_web_archives_batch(slot_queries: list[tuple[int, str]], per_qu
             page.on("response", on_response)
 
             for site in spa_sites:
-               for slot_id, q in slot_queries[:5]:
+                for slot_id, q in slot_queries:
                     try:
                         net_ctx["source"] = site["name"]
                         net_ctx["base"] = site["base"]
                         net_ctx["slot_id"] = slot_id
                         net_ctx["q"] = q
 
-                        page.goto(site["url"](q), wait_until="domcontentloaded", timeout=20000)
-                        page.wait_for_timeout(2000)
+                        page.goto(site["url"](q), wait_until="domcontentloaded", timeout=25000)
+                        page.wait_for_timeout(3500)
 
                         # Пробуем также ввести запрос в видимое поле поиска на странице
                         search_input = page.locator(
@@ -1805,7 +1806,9 @@ def search_chabad_web_archives_batch(slot_queries: list[tuple[int, str]], per_qu
                                 pass
 
                         page.evaluate("window.scrollBy(0, 1400)")
-                        page.wait_for_timeout(1000)
+                        page.wait_for_timeout(1200)
+                        page.evaluate("window.scrollBy(0, 1400)")
+                        page.wait_for_timeout(1200)
 
                         dom_items = _extract_images_from_browser_page(page)
                         added = 0
@@ -1821,7 +1824,7 @@ def search_chabad_web_archives_batch(slot_queries: list[tuple[int, str]], per_qu
             # Добавляем кадры, перехваченные из сетевых JSON-ответов API галереи
             per_site_json: dict[str, int] = {}
             for src_name, base_u, s_id, query_str, hit in net_ctx["items"]:
-                if per_site_json.get(src_name, 0) >= per_query_limit * 2:
+                if per_site_json.get(src_name, 0) >= 20:
                     continue
                 if register_hit(src_name, base_u, s_id, query_str, hit):
                     per_site_json[src_name] = per_site_json.get(src_name, 0) + 1
@@ -1942,6 +1945,48 @@ def search_pexels(query: str, slot_id: int, limit: int = 5) -> list[dict]:
         print(f"Предупреждение Pexels ({query}): {exc}")
     return results
 
+def search_unsplash(query: str, slot_id: int, limit: int = 8) -> list[dict]:
+    """Опциональный поиск по Unsplash (включается, если задан секрет UNSPLASH_ACCESS_KEY)."""
+    if not UNSPLASH_ACCESS_KEY:
+        return []
+    results: list[dict] = []
+    try:
+        resp = requests.get(
+            "https://api.unsplash.com/search/photos",
+            params={"query": query, "per_page": min(limit, 15)},
+            headers={"Authorization": f"Client-ID {UNSPLASH_ACCESS_KEY}", "User-Agent": USER_AGENT},
+            timeout=15,
+        )
+        resp.raise_for_status()
+        for photo in resp.json().get("results", []):
+            w = int(photo.get("width") or 0)
+            h = int(photo.get("height") or 0)
+            if w < 1000 or h < 650:
+                continue
+            urls = photo.get("urls") or {}
+            full_url = urls.get("regular") or urls.get("full") or ""
+            thumb_url = urls.get("small") or urls.get("thumb") or full_url
+            if not full_url:
+                continue
+            results.append(
+                {
+                    "source": "Unsplash",
+                    "source_group": "general",
+                    "slot_id": slot_id,
+                    "title": (photo.get("alt_description") or photo.get("description") or query)[:120],
+                    "thumb_url": thumb_url,
+                    "full_url": full_url,
+                    "page_url": (photo.get("links") or {}).get("html") or full_url,
+                    "width": w,
+                    "height": h,
+                    "license": "Unsplash License",
+                    "priority": 4,
+                }
+            )
+    except Exception as exc:
+        print(f"Предупреждение Unsplash ({query}): {exc}")
+    return results
+
 
 def _round_robin_by_source(items: list[dict], limit: int) -> list[dict]:
     """Чередует кандидатов с разных сайтов (Chabadpedia, RebbeDrive, JEM, Chabad.org), чтобы ни один сайт не вытеснил остальные."""
@@ -2004,41 +2049,43 @@ def collect_candidates(plan: dict, bank_rows: list[dict] | None = None, photo_co
 
     # 1. Поиск по хабадским фотосайтам (RebbeDrive + JEM Living Archive + Chabad.org)
     if rebbedrive_tasks:
-        add_items(search_chabad_web_archives_batch(rebbedrive_tasks[:8], per_query_limit=4))
+        add_items(search_chabad_web_archives_batch(rebbedrive_tasks, per_query_limit=7))
 
-    # 2. Параллельный опрос API-архивов (Chabadpedia HE/EN + Wikimedia + Pexels + Openverse)
-    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
+    # 2. Параллельный опрос API-архивов (Chabadpedia HE/EN + Wikimedia + Pexels + Unsplash + Openverse)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=10) as ex:
         futures = []
         for slot in plan.get("slots", []):
             slot_id = int(slot.get("id", 1))
             for q in (slot.get("chabadpedia_he_queries") or [])[:3]:
-                futures.append(ex.submit(search_chabadpedia_he, q, slot_id, 5))
+                futures.append(ex.submit(search_chabadpedia_he, q, slot_id, 10))
             for q in (slot.get("chabadpedia_en_queries") or [])[:3]:
-                futures.append(ex.submit(search_chabadpedia_en, q, slot_id, 5))
+                futures.append(ex.submit(search_chabadpedia_en, q, slot_id, 10))
             for q in (slot.get("wikimedia_queries") or [])[:2]:
-                futures.append(ex.submit(search_wikimedia, q, slot_id, 4))
+                futures.append(ex.submit(search_wikimedia, q, slot_id, 10))
             for q in (slot.get("stock_queries") or [])[:2]:
                 if PEXELS_API_KEY:
-                    futures.append(ex.submit(search_pexels, q, slot_id, 4))
-                futures.append(ex.submit(search_openverse, q, slot_id, 3))
+                    futures.append(ex.submit(search_pexels, q, slot_id, 8))
+                if UNSPLASH_ACCESS_KEY:
+                    futures.append(ex.submit(search_unsplash, q, slot_id, 8))
+                futures.append(ex.submit(search_openverse, q, slot_id, 8))
         for fut in concurrent.futures.as_completed(futures):
             try:
                 add_items(fut.result())
             except Exception as exc:
                 print(f"Предупреждение при поиске: {exc}")
 
-# Диагностика в лог GitHub Actions: сколько кандидатов отдал каждый источник
+    # Диагностика в лог GitHub Actions: сколько кандидатов отдал каждый источник
     source_stats: dict[str, int] = {}
     for item in drive_pool + chabad_web_pool + general_pool:
-        src = item.get("source", "unknown")
-        source_stats[src] = source_stats.get(src, 0) + 1
+        src_name = item.get("source", "unknown")
+        source_stats[src_name] = source_stats.get(src_name, 0) + 1
     print("Статистика по источникам (до квотирования):", json.dumps(source_stats, ensure_ascii=False))
 
     # Динамическая квотированная сборка в проверку Vision под PHOTO_COUNT
-    web_limit = max(18, photo_count * 4)
-    gen_limit = max(6, photo_count + 2)
+    web_limit = max(36, photo_count * 6)
+    gen_limit = max(12, photo_count * 2)
 
-    drive_picked = sorted(drive_pool, key=lambda x: -x.get("priority", 1))[:2]
+    drive_picked = sorted(drive_pool, key=lambda x: -x.get("priority", 1))[:4]
     web_picked = _round_robin_by_source(chabad_web_pool, limit=web_limit)
     gen_picked = _round_robin_by_source(general_pool, limit=gen_limit)
 
@@ -2125,52 +2172,59 @@ def curate_candidates_with_vision(
     if not loaded_pairs:
         return []
 
-    parts: list[dict] = [{"text": intro_prompt}]
-    loaded_map: dict[int, dict] = {}
-    for num, (cand, img_bytes, mime) in enumerate(loaded_pairs, 1):
-        loaded_map[num] = cand
-        res_str = f"{cand['width']}×{cand['height']} px" if cand.get("width") else "архивный оригинал"
-        parts.append(
-            {
-                "text": (
-                    f"\n--- КАНДИДАТ #{num} ---\n"
-                    f"Источник: {cand['source']} | Разрешение: {res_str} | Целевой слот: {cand['slot_id']}\n"
-                    f"Название: {cand['title']}"
-                )
-            }
-        )
-        parts.append(
-            {
-                "inline_data": {
-                    "mime_type": mime,
-                    "data": base64.b64encode(img_bytes).decode("ascii"),
-                }
-            }
-        )
-
-    verdict = call_gemini(parts, temperature=0.15, timeout=180, prefer_vision=True)
-    rejected_note = (verdict.get("rejected_summary_ru") or "").strip()
-    if rejected_note:
-        plan["_rejected_note"] = rejected_note
-        print(f"Причины отсева Vision: {rejected_note}")
+    batch_size = 12
     picks: list[dict] = []
-    used_nums: set[int] = set()
+    rejected_notes: list[str] = []
 
-    for sel in verdict.get("selected", []):
-        c_num = int(sel.get("candidate_num", 0))
-        if c_num not in loaded_map or c_num in used_nums:
-            continue
-        used_nums.add(c_num)
-        base = dict(loaded_map[c_num])
-        base["score"] = sel.get("score", 8)
-        base["placement_ru"] = sel.get("placement_ru") or "По смыслу в тексте"
-        base["caption_ru"] = sel.get("caption_ru") or base["title"]
-        base["why_ru"] = sel.get("why_ru") or ""
-        picks.append(base)
-        if len(picks) >= photo_count:
-            break
+    for start_idx in range(0, len(loaded_pairs), batch_size):
+        chunk = loaded_pairs[start_idx : start_idx + batch_size]
+        parts: list[dict] = [{"text": intro_prompt}]
+        loaded_map: dict[int, dict] = {}
+        for local_num, (cand, img_bytes, mime) in enumerate(chunk, 1):
+            loaded_map[local_num] = cand
+            res_str = f"{cand['width']}×{cand['height']} px" if cand.get("width") else "архивный оригинал"
+            parts.append(
+                {
+                    "text": (
+                        f"\n--- КАНДИДАТ #{local_num} ---\n"
+                        f"Источник: {cand['source']} | Разрешение: {res_str} | Целевой слот: {cand['slot_id']}\n"
+                        f"Название: {cand['title']}"
+                    )
+                }
+            )
+            parts.append(
+                {
+                    "inline_data": {
+                        "mime_type": mime,
+                        "data": base64.b64encode(img_bytes).decode("ascii"),
+                    }
+                }
+            )
 
-    return picks
+        verdict = call_gemini(parts, temperature=0.15, timeout=120, prefer_vision=True)
+        r_note = (verdict.get("rejected_summary_ru") or "").strip()
+        if r_note:
+            rejected_notes.append(r_note)
+            print(f"Причины отсева Vision (пакет {start_idx // batch_size + 1}): {r_note}")
+
+        used_local: set[int] = set()
+        for sel in verdict.get("selected", []):
+            c_num = int(sel.get("candidate_num", 0))
+            if c_num not in loaded_map or c_num in used_local:
+                continue
+            used_local.add(c_num)
+            base = dict(loaded_map[c_num])
+            base["score"] = int(sel.get("score") or 8)
+            base["placement_ru"] = sel.get("placement_ru") or "По смыслу в тексте"
+            base["caption_ru"] = sel.get("caption_ru") or base["title"]
+            base["why_ru"] = sel.get("why_ru") or ""
+            picks.append(base)
+
+    if rejected_notes:
+        plan["_rejected_note"] = " | ".join(dict.fromkeys(rejected_notes))[:300]
+
+    picks.sort(key=lambda x: (-int(x.get("score") or 0), -int(x.get("priority") or 0)))
+    return picks[:photo_count]
 
 
 # ================= ПУБЛИЧНАЯ ФУНКЦИЯ =================
