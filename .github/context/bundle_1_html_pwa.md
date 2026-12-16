@@ -1,5 +1,5 @@
 # КОНТЕКСТ 1 • HTML И PWA (АТО • תשפ״ז)
-_Автоматически собрано из ветки `main`: 2026-12-01 18:12 UTC_
+_Автоматически собрано из ветки `main`: 2026-12-16 07:53 UTC_
 
 ---
 
@@ -139,7 +139,7 @@ _Автоматически собрано из ветки `main`: 2026-12-01 18
           <button type="button" class="filter-btn" data-mode="DONATE">Пожертвования</button>
           <button type="button" class="filter-btn" data-mode="ABOUT">О сообществе</button>
         </nav>
-        <input type="search" id="searchInput" class="search-input" placeholder="Поиск по названию, главе или автору...">
+        <input type="search" id="searchInput" class="search-input" placeholder="Поиск по статьям и авторам...">
       </div>
 
       <div class="sub-filters" id="rubricSubBar"></div>
