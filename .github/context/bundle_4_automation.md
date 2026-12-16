@@ -1,5 +1,5 @@
 # КОНТЕКСТ 4 • БОТ, ПРОМПТЫ И GITHUB ACTIONS (АТО • תשפ״ז)
-_Автоматически собрано из ветки `main`: 2026-12-16 09:39 UTC_
+_Автоматически собрано из ветки `main`: 2026-12-16 09:42 UTC_
 
 ---
 
@@ -101,8 +101,14 @@ ARTICLES_CSV_URL = (
     "/pub?gid=0&single=true&output=csv"
 )
 SITE_BASE_URL = "https://igud-talmidei-haeshivot-moscow.github.io/ato-site/"
+ARCHIVE_SHEET_ID = "1LfdjFX7AtPS-s8mzWMTcWnDHw6ABnSsO6uHakRDrdG4"
+TG_PROMPTS_CSV_URL = (
+    os.environ.get("TG_PROMPTS_CSV_URL", "").strip()
+    or f"https://docs.google.com/spreadsheets/d/{ARCHIVE_SHEET_ID}/gviz/tq?tqx=out:csv&sheet=TG_Prompts"
+)
 DATE_PROMPT_FILE = Path("prompts/tg_draft_prompt.txt")
 ARTICLE_PROMPT_FILE = Path("prompts/tg_article_prompt.txt")
+SITE_UPDATE_PROMPT_FILE = Path("prompts/tg_site_update_prompt.txt")
 SENT_LOG_FILE = Path(".github/tg_drafts_sent.json")
 
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
@@ -112,7 +118,9 @@ TG_CHAT_ID = os.environ.get("TG_CHAT_ID", "").strip()
 
 MANUAL_ARTICLE_QUERY = os.environ.get("ARTICLE_QUERY", "").strip()
 POST_MODE = os.environ.get("POST_MODE", "auto").strip().lower()
+UPDATE_NOTES = os.environ.get("UPDATE_NOTES", "").strip()
 FORCE_RESEND = os.environ.get("FORCE_RESEND", "false").lower() == "true"
+_REMOTE_PROMPTS_CACHE: dict[str, str] | None = None
 
 DAYS_AHEAD = 2
 MSK_TZ = ZoneInfo("Europe/Moscow")
@@ -349,42 +357,128 @@ def download_pdf_bytes(pdf_url: str) -> bytes:
     return data
 
 
-def generate_draft_with_gemini(
-    article: dict,
-    occasion: str,
-    pdf_bytes: bytes,
-    mode: str = "date",
-) -> str:
-    article_url = f"{SITE_BASE_URL}#article-{article['id']}"
-    prompt_path = ARTICLE_PROMPT_FILE if mode == "article" else DATE_PROMPT_FILE
-    if not prompt_path.exists():
-        raise RuntimeError(f"Не найден файл промпта: {prompt_path}")
 
-    prompt_template = prompt_path.read_text(encoding="utf-8")
-    prompt = prompt_template.format(
-        occasion=occasion,
-        title=article["title"],
-        rubric=article["rubric"] or "Статьи АТО",
-        article_url=article_url,
-    )
+REQUIRED_PROMPT_PLACEHOLDERS = {
+    "date": ("{occasion}", "{title}", "{rubric}", "{article_url}"),
+    "article": ("{title}", "{rubric}", "{article_url}"),
+    "site_update": ("{update_notes}", "{git_context}", "{site_data_context}", "{site_url}"),
+}
 
+LOCAL_PROMPT_FILES = {
+    "date": DATE_PROMPT_FILE,
+    "article": ARTICLE_PROMPT_FILE,
+    "site_update": SITE_UPDATE_PROMPT_FILE,
+}
+
+
+def load_remote_prompts() -> dict[str, str]:
+    global _REMOTE_PROMPTS_CACHE
+    if _REMOTE_PROMPTS_CACHE is not None:
+        return _REMOTE_PROMPTS_CACHE
+
+    loaded: dict[str, str] = {}
+    if TG_PROMPTS_CSV_URL:
+        try:
+            resp = requests.get(TG_PROMPTS_CSV_URL, timeout=15)
+            resp.raise_for_status()
+            rows = list(csv.reader(io.StringIO(resp.content.decode("utf-8-sig", errors="replace"))))
+            for row in rows[1:]:
+                if len(row) < 2:
+                    continue
+                k = (row[0] or "").strip().lower()
+                txt = (row[1] or "").strip()
+                if k and txt:
+                    loaded[k] = txt
+            if loaded:
+                print(f"Загружены промпты из Google Sheets (TG_Prompts): {list(loaded.keys())}")
+        except Exception as exc:
+            print(f"Предупреждение при чтении TG_Prompts ({exc}), использую локальные prompts/*.txt")
+
+    _REMOTE_PROMPTS_CACHE = loaded
+    return loaded
+
+
+def load_prompt_template(mode: str) -> str:
+    remote = load_remote_prompts()
+    required = REQUIRED_PROMPT_PLACEHOLDERS.get(mode, ())
+    candidate = remote.get(mode, "")
+    if candidate and all(ph in candidate for ph in required):
+        return candidate
+    if candidate:
+        print(f"Промпт '{mode}' в TG_Prompts не содержит обязательные плейсхолдеры {required}, откат к файлу.")
+
+    local_path = LOCAL_PROMPT_FILES.get(mode, DATE_PROMPT_FILE)
+    if not local_path.exists():
+        raise RuntimeError(f"Не найден файл промпта: {local_path}")
+    return local_path.read_text(encoding="utf-8")
+
+
+def gather_site_update_context() -> tuple[str, str]:
+    import subprocess
+
+    git_lines: list[str] = []
+    try:
+        log_out = subprocess.check_output(
+            ["git", "log", "-n", "8", "--pretty=format:%h %ad %s", "--date=short"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+            timeout=10,
+        ).strip()
+        if log_out:
+            git_lines.append("Коммиты:\n" + log_out)
+    except Exception:
+        pass
+
+    try:
+        diff_out = subprocess.check_output(
+            ["git", "diff", "--name-only", "HEAD~5..HEAD"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+            timeout=10,
+        ).strip()
+        if diff_out:
+            git_lines.append("Изменённые файлы:\n" + diff_out)
+    except Exception:
+        pass
+
+    git_context = "\n\n".join(git_lines) if git_lines else "История коммитов недоступна (shallow clone)."
+
+    site_parts: list[str] = []
+    quiz_path = Path("data/quiz.json")
+    if quiz_path.exists():
+        try:
+            qdata = json.loads(quiz_path.read_text(encoding="utf-8"))
+            items = qdata.get("items", []) if isinstance(qdata, dict) else []
+            topics = sorted({str(x.get("topic", "")).strip() for x in items if x.get("topic")})
+            levels = sorted({str(x.get("level", "")).strip() for x in items if x.get("level")})
+            site_parts.append(
+                f"Раздел квизов (data/quiz.json): {len(items)} вопросов; "
+                f"темы: {', '.join(topics) or '—'}; уровни: {', '.join(levels) or '—'}."
+            )
+        except Exception:
+            pass
+
+    index_path = Path("index.html")
+    if index_path.exists():
+        try:
+            html_txt = index_path.read_text(encoding="utf-8")
+            tabs = re.findall(r'data-mode=["\']([^"\']+)["\'][^>]*>([^<]+)<', html_txt)
+            if tabs:
+                tab_str = ", ".join(f"{label.strip()} ({mode})" for mode, label in tabs)
+                site_parts.append(f"Вкладки сайта (index.html): {tab_str}")
+        except Exception:
+            pass
+
+    site_data_context = "\n".join(site_parts) if site_parts else "Данные сайта: стандартная сборка АТО."
+    return git_context, site_data_context
+
+
+def _call_gemini_text(parts: list[dict], temperature: float = 0.65, max_tokens: int = 1500) -> str:
     payload = {
-        "contents": [
-            {
-                "parts": [
-                    {"text": prompt},
-                    {
-                        "inline_data": {
-                            "mime_type": "application/pdf",
-                            "data": base64.b64encode(pdf_bytes).decode("ascii"),
-                        }
-                    },
-                ]
-            }
-        ],
+        "contents": [{"parts": parts}],
         "generationConfig": {
-            "temperature": 0.65,
-            "maxOutputTokens": 1500,
+            "temperature": temperature,
+            "maxOutputTokens": max_tokens,
         },
     }
 
@@ -393,7 +487,6 @@ def generate_draft_with_gemini(
         "Content-Type": "application/json",
     }
 
-    # Собираем список моделей из API: первыми идут самые свежие flash-модели
     candidate_models = [GEMINI_MODEL] if GEMINI_MODEL else []
     try:
         m_resp = requests.get(
@@ -459,16 +552,43 @@ def generate_draft_with_gemini(
     if not candidates:
         raise RuntimeError(f"Gemini не вернул текст: {json.dumps(body, ensure_ascii=False)[:400]}")
 
-    parts = candidates[0].get("content", {}).get("parts", [])
-    text = "".join(p.get("text", "") for p in parts).strip()
+    parts_out = candidates[0].get("content", {}).get("parts", [])
+    text = "".join(p.get("text", "") for p in parts_out).strip()
     if not text:
         raise RuntimeError("Gemini вернул пустой черновик.")
 
-    # Убираем случайную обёртку ```html ... ```
     text = re.sub(r"^```(?:html)?\s*", "", text, flags=re.I)
     text = re.sub(r"\s*```$", "", text).strip()
+    return text
 
-    # Убираем запрещённые хештеги и гарантируем прямую ссылку + нужный тег в конце
+
+def generate_draft_with_gemini(
+    article: dict,
+    occasion: str,
+    pdf_bytes: bytes,
+    mode: str = "date",
+) -> str:
+    article_url = f"{SITE_BASE_URL}#article-{article['id']}"
+    prompt_template = load_prompt_template(mode)
+    prompt = prompt_template.format(
+        occasion=occasion,
+        title=article["title"],
+        rubric=article["rubric"] or "Статьи АТО",
+        article_url=article_url,
+    )
+
+    text = _call_gemini_text(
+        [
+            {"text": prompt},
+            {
+                "inline_data": {
+                    "mime_type": "application/pdf",
+                    "data": base64.b64encode(pdf_bytes).decode("ascii"),
+                }
+            },
+        ]
+    )
+
     final_tag = "#статья" if mode == "article" else "#дата"
     text = re.sub(
         r"#(?:новости|новость|спойлер|новый_выпуск|выпуск|афиша)(?:_[a-zA-Zа-яА-ЯёЁ0-9]+)?",
@@ -496,16 +616,38 @@ def generate_draft_with_gemini(
     return f"{text}\n\n{final_tag}"
 
 
+def generate_site_update_with_gemini(
+    update_notes: str,
+    git_context: str,
+    site_data_context: str,
+) -> str:
+    prompt_template = load_prompt_template("site_update")
+    prompt = prompt_template.format(
+        update_notes=update_notes or "Новое обновление функционала и материалов на сайте АТО.",
+        git_context=git_context,
+        site_data_context=site_data_context,
+        site_url=SITE_BASE_URL,
+    )
+    text = _call_gemini_text([{"text": prompt}])
+    text = re.sub(
+        r"#(?:новости|новость|спойлер|новый_выпуск|выпуск|афиша)(?:_[a-zA-Zа-яА-ЯёЁ0-9]+)?",
+        "",
+        text,
+        flags=re.I,
+    )
+    if SITE_BASE_URL not in text:
+        text = f"{text.rstrip()}\n\nОткрыть обновление на сайте АТО: {SITE_BASE_URL}"
+    if "#обновление" not in text.lower():
+        text = f"{text.rstrip()}\n\n#обновление"
+    return re.sub(r"\n{3,}", "\n\n", text).strip()
+
+
 def send_draft_to_telegram(draft_text: str, article: dict) -> None:
-    article_url = f"{SITE_BASE_URL}#article-{article['id']}"
-    reply_markup = {
-        "inline_keyboard": [
-            [
-                {"text": "Открыть на сайте", "url": article_url},
-                {"text": "Исходник PDF", "url": article["pdf_url"]},
-            ]
-        ]
-    }
+    article_url = article.get("custom_url") or f"{SITE_BASE_URL}#article-{article['id']}"
+    buttons = [{"text": "Открыть на сайте", "url": article_url}]
+    if article.get("pdf_url"):
+        buttons.append({"text": "Исходник PDF", "url": article["pdf_url"]})
+    reply_markup = {"inline_keyboard": [buttons]}
 
     api_url = f"https://api.telegram.org/bot{TG_BOT_TOKEN}/sendMessage"
     payload = {
@@ -562,6 +704,41 @@ def main() -> int:
     log_changed = False
 
     targets: list[tuple[dict, str, str, bool]] = []
+
+    if POST_MODE == "site_update":
+        git_ctx, site_ctx = gather_site_update_context()
+        print("Генерация анонса обновления сайта (site_update)...")
+        draft = generate_site_update_with_gemini(UPDATE_NOTES, git_ctx, site_ctx)
+        site_article = {
+            "id": 0,
+            "title": "Обновление сайта АТО",
+            "rubric": "Обновление сайта",
+            "pdf_url": "",
+            "custom_url": SITE_BASE_URL,
+        }
+        from draft_photo_helper import send_draft_with_photo_to_telegram
+        import generate_tg_cover as cover_gen
+
+        cover_meta = cover_gen.extract_cover_meta_with_gemini(
+            draft,
+            title="Обновление сайта АТО",
+            occasion="На сайте",
+            mode="site_update",
+        )
+        cover_meta["badge_num"] = "НОВОЕ"
+        cover_meta["badge_label"] = "НА САЙТЕ"
+
+        send_draft_with_photo_to_telegram(
+            draft,
+            site_article,
+            b"",
+            fallback_sender=send_draft_to_telegram,
+            occasion="На сайте",
+            mode="site_update",
+            cover_meta=cover_meta,
+        )
+        print("Отправлен анонс обновления сайта в канал черновиков (режим=site_update).")
+        return 0
 
     if MANUAL_ARTICLE_QUERY:
         q = MANUAL_ARTICLE_QUERY.lower()
@@ -625,6 +802,8 @@ def main() -> int:
             art,
             pdf_bytes,
             fallback_sender=send_draft_to_telegram,
+            occasion=occasion,
+            mode=mode,
         )
         print(f"Отправлено в канал черновиков: «{art['title']}» (#article-{art['id']}, режим={mode})")
 
