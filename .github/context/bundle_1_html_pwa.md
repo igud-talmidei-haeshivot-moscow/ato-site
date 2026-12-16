@@ -1,5 +1,5 @@
 # КОНТЕКСТ 1 • HTML И PWA (АТО • תשפ״ז)
-_Автоматически собрано из ветки `main`: 2026-12-16 08:20 UTC_
+_Автоматически собрано из ветки `main`: 2026-12-16 08:22 UTC_
 
 ---
 
@@ -129,6 +129,7 @@ _Автоматически собрано из ветки `main`: 2026-12-16 08
       <div id="featuredIssueSlot"></div>
       <div id="calendarContextSlot"></div>
       <div id="dailyQuoteSlot"></div>
+      <div id="parshaQuizSlot"></div>
 
       <div class="controls">
         <nav class="main-tabs" id="mainTabs" aria-label="Разделы сайта">
