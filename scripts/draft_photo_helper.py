@@ -24,6 +24,7 @@ if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
 import find_article_photos as photo_finder
+import generate_tg_cover as cover_gen
 
 SITE_BASE_URL = "https://igud-talmidei-haeshivot-moscow.github.io/ato-site/"
 TG_BOT_TOKEN = os.environ.get("TG_BOT_TOKEN", "").strip()
@@ -377,7 +378,7 @@ def plan_cover_queries_from_draft(title: str, rubric: str, draft: str) -> dict:
     return photo_finder.call_gemini([{"text": prompt}], temperature=0.3, timeout=45)
 
 
-def collect_fast_cover_candidates(queries: dict, max_candidates: int = 6) -> list[dict]:
+def collect_fast_cover_candidates(queries: dict, max_candidates: int = 14) -> list[dict]:
     pool: list[dict] = []
     seen_urls: set[str] = set()
 
@@ -393,27 +394,26 @@ def collect_fast_cover_candidates(queries: dict, max_candidates: int = 6) -> lis
     wiki_qs = (queries.get("wikimedia_queries") or [])[:2]
     stock_qs = (queries.get("stock_queries") or [])[:2]
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=5) as ex:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
         futures = []
         if bank_kw and photo_finder.PHOTO_BANK_CSV_URL:
             futures.append(ex.submit(photo_finder.search_photo_bank, bank_kw, 1))
         for q in wiki_qs:
-            futures.append(ex.submit(photo_finder.search_wikimedia, q, 1, 4))
-        if photo_finder.PEXELS_API_KEY:
-            for q in stock_qs:
-                futures.append(ex.submit(photo_finder.search_pexels, q, 1, 3))
+            futures.append(ex.submit(photo_finder.search_chabadpedia_he, q, 1, 5))
+            futures.append(ex.submit(photo_finder.search_chabadpedia_en, q, 1, 5))
+            futures.append(ex.submit(photo_finder.search_wikimedia, q, 1, 6))
+        for q in stock_qs:
+            if photo_finder.PEXELS_API_KEY:
+                futures.append(ex.submit(photo_finder.search_pexels, q, 1, 5))
+            if getattr(photo_finder, "UNSPLASH_ACCESS_KEY", ""):
+                futures.append(ex.submit(photo_finder.search_unsplash, q, 1, 5))
+            futures.append(ex.submit(photo_finder.search_openverse, q, 1, 6))
 
         for fut in concurrent.futures.as_completed(futures):
             try:
                 add_items(fut.result())
             except Exception as exc:
                 print(f"Предупреждение при поиске: {exc}")
-
-    if len(pool) < 3 and stock_qs:
-        try:
-            add_items(photo_finder.search_openverse(stock_qs[0], 1, limit=4))
-        except Exception as exc:
-            print(f"Предупреждение Openverse: {exc}")
 
     pool.sort(key=lambda x: (-x.get("priority", 1), -(x.get("width", 0) * x.get("height", 0))))
     return pool[:max_candidates]
@@ -440,7 +440,7 @@ def find_fallback_photo_online(article: dict, draft: str) -> tuple[bytes | None,
     queries = plan_cover_queries_from_draft(title, rubric, draft)
 
     print("2/3. Параллельный поиск кандидатов (Медиатека АТО / Wikimedia / стоки)...")
-    candidates = collect_fast_cover_candidates(queries, max_candidates=6)
+    candidates = collect_fast_cover_candidates(queries, max_candidates=14)
     print(f"Найдено кандидатов: {len(candidates)}")
     if not candidates:
         return None, ""
@@ -518,36 +518,70 @@ def find_fallback_photo_online(article: dict, draft: str) -> tuple[bytes | None,
 
 
 # ================= КАСКАД + ОТПРАВКА ЧЕРНОВИКА С ФОТО =================
-def select_cover_photo_for_draft(article: dict, draft: str, pdf_bytes: bytes) -> tuple[bytes | None, str]:
+def select_cover_photo_for_draft(
+    article: dict,
+    draft: str,
+    pdf_bytes: bytes | None = None,
+    occasion: str = "",
+    mode: str = "date",
+    cover_meta: dict | None = None,
+) -> tuple[bytes | None, str]:
     # Приоритет 0: Готовая дизайнерская обложка из папки "Обложки для Telegram"
-    try:
-        ready_bytes, ready_src = find_ready_tg_cover(article, draft)
-        if ready_bytes:
-            return ready_bytes, ready_src
-    except Exception as exc:
-        print(f"Предупреждение при поиске готовой обложки TG_Covers: {exc}")
+    if mode != "site_update":
+        try:
+            ready_bytes, ready_src = find_ready_tg_cover(article, draft)
+            if ready_bytes:
+                return ready_bytes, ready_src
+        except Exception as exc:
+            print(f"Предупреждение при поиске готовой обложки TG_Covers: {exc}")
+
+    subject_bytes: bytes | None = None
+    subject_src = ""
 
     # Приоритет 1: Фотография из самого PDF статьи
-    try:
-        pdf_candidates = extract_pdf_illustrations(pdf_bytes)
-        print(f"Извлечено потенциальных иллюстраций из PDF: {len(pdf_candidates)}")
-        if pdf_candidates:
-            chosen = pick_best_pdf_image_with_vision(article.get("title", ""), draft, pdf_candidates)
-            if chosen:
-                return chosen, "из PDF статьи"
-    except Exception as exc:
-        print(f"Предупреждение при разборе изображений PDF: {exc}")
+    if pdf_bytes:
+        try:
+            pdf_candidates = extract_pdf_illustrations(pdf_bytes)
+            print(f"Извлечено потенциальных иллюстраций из PDF: {len(pdf_candidates)}")
+            if pdf_candidates:
+                chosen = pick_best_pdf_image_with_vision(article.get("title", ""), draft, pdf_candidates)
+                if chosen:
+                    subject_bytes = chosen
+                    subject_src = "из PDF статьи"
+        except Exception as exc:
+            print(f"Предупреждение при разборе изображений PDF: {exc}")
 
-    # Приоритет 2: Быстрый автопоиск (Медиатека АТО -> Wikimedia / стоки)
+    # Приоритет 2: Быстрый автопоиск (Медиатека АТО -> Chabadpedia / Wikimedia / стоки)
+    if not subject_bytes:
+        try:
+            found_bytes, found_src = find_fallback_photo_online(article, draft)
+            if found_bytes:
+                subject_bytes = found_bytes
+                subject_src = found_src
+        except Exception as exc:
+            print(f"Предупреждение при внешнем подборе фото: {exc}")
+
+    # Приоритет 3: Автогенерация фирменной обложки АТО (Playwright 1200x1200)
     try:
-        return find_fallback_photo_online(article, draft)
+        meta = cover_meta or cover_gen.extract_cover_meta_with_gemini(
+            draft,
+            title=article.get("title", ""),
+            occasion=occasion,
+            mode=mode,
+        )
+        rendered = cover_gen.render_ato_cover(meta, subject_bytes=subject_bytes)
+        src_note = f"авто-обложка АТО + {subject_src}" if subject_src else "авто-обложка АТО (без фото)"
+        return rendered, src_note
     except Exception as exc:
-        print(f"Предупреждение при внешнем подборе фото: {exc}")
+        print(f"Предупреждение при рендере авто-обложки АТО: {exc}")
+        if subject_bytes:
+            return subject_bytes, subject_src
         return None, ""
 
 
 def build_article_reply_markup(article: dict) -> str:
-    article_url = f"{SITE_BASE_URL}#article-{article['id']}"
+    custom_url = article.get("custom_url")
+    article_url = custom_url or f"{SITE_BASE_URL}#article-{article['id']}"
     buttons = [{"text": "Открыть на сайте", "url": article_url}]
     if article.get("pdf_url"):
         buttons.append({"text": "Исходник PDF", "url": article["pdf_url"]})
@@ -576,11 +610,21 @@ def tg_send_photo(photo_bytes: bytes, caption: str, reply_markup: str | None = N
 def send_draft_with_photo_to_telegram(
     draft: str,
     article: dict,
-    pdf_bytes: bytes,
+    pdf_bytes: bytes | None,
     fallback_sender,
+    occasion: str = "",
+    mode: str = "date",
+    cover_meta: dict | None = None,
 ) -> None:
-    """Подбирает фото (TG_Covers -> PDF -> Медиатека/автопоиск) и отправляет черновик в Telegram."""
-    photo_bytes, photo_source = select_cover_photo_for_draft(article, draft, pdf_bytes)
+    """Подбирает фото (TG_Covers -> PDF -> автопоиск -> авто-обложка АТО) и отправляет черновик в Telegram."""
+    photo_bytes, photo_source = select_cover_photo_for_draft(
+        article,
+        draft,
+        pdf_bytes=pdf_bytes,
+        occasion=occasion,
+        mode=mode,
+        cover_meta=cover_meta,
+    )
 
     if not photo_bytes:
         print("Подходящая обложка не найдена — отправляю стандартный текстовый черновик.")
