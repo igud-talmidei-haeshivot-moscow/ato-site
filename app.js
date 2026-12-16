@@ -21,6 +21,7 @@ let currentAuthor = "ALL";
 let currentNigunCollection = "ALL";
 let currentNigunCategory = "ALL";
 let currentNewsCategory = "ALL";
+let sheetsLoadFailed = false;
 
 function sanitizeUrl(url) {
   const clean = (url || "").trim();
@@ -261,7 +262,7 @@ function setActiveButton(targetBtn) {
   if (currentMode === "NIGUNIM") {
     searchEl.placeholder = "Поиск нигуна по названию или тому...";
   } else {
-    searchEl.placeholder = "Поиск по названию, главе или автору...";
+    searchEl.placeholder = "Поиск по статьям и авторам...";
   }
 }
 
@@ -269,7 +270,7 @@ function renderRubricSubBar(articles) {
   const subBar = document.getElementById("rubricSubBar");
   if (!subBar) return;
 
-  if (currentMode !== "ARTICLES") {
+  if (currentMode !== "ARTICLES" || sheetsLoadFailed) {
     subBar.innerHTML = "";
     return;
   }
@@ -1651,6 +1652,11 @@ function renderContent() {
     return;
   }
 
+  if (sheetsLoadFailed) {
+    area.innerHTML = '<div class="status-box">Не удалось загрузить данные. Проверьте публикацию листов в интернет.</div>';
+    return;
+  }
+
   const query = document.getElementById("searchInput").value.toLowerCase().trim();
 
   if (currentMode === "NIGUNIM") {
@@ -1751,8 +1757,10 @@ const filtered = allArticles.filter(item => {
   area.appendChild(grid);
 }
 async function fetchSheetText(url, cacheKey) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
   try {
-    const res = await fetch(url);
+    const res = await fetch(url, { signal: controller.signal });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const text = await res.text();
     try { localStorage.setItem(`ato_cache_${cacheKey}`, text); } catch (_) {}
@@ -1763,11 +1771,12 @@ async function fetchSheetText(url, cacheKey) {
       if (cached) return cached;
     } catch (_) {}
     throw err;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
 async function init() {
-  const area = document.getElementById("contentArea");
   setupFilters(allArticles);
 
   try {
@@ -1878,9 +1887,12 @@ allQuotes = buildQuotesPool(manualQuotes, allArticles);
     setupFilters(allArticles);
     renderContent();
     handleHashNavigation();
+    sheetsLoadFailed = false;
   } catch (err) {
     console.error("Ошибка init():", err);
-    area.innerHTML = '<div class="status-box">Не удалось загрузить данные. Проверьте публикацию листов в интернет.</div>';
+    sheetsLoadFailed = true;
+    renderRubricSubBar(allArticles);
+    renderContent();
   } finally {
     hideAtoPreloader();
   }
@@ -1956,8 +1968,293 @@ async function loadMoscowZmanim() {
 
 document.getElementById("searchInput").addEventListener("input", renderContent);
 
+// ================= ВИКТОРИНА НЕДЕЛЬНОЙ ГЛАВЫ =================
+const quizState = {
+  data: null,
+  tier: "easy",
+  index: 0,
+  score: 0,
+  selectedIndex: null,
+  finished: false
+};
+
+async function loadParshaQuiz() {
+  const slot = document.getElementById("parshaQuizSlot");
+  if (!slot) return;
+  try {
+    const res = await fetch("data/quiz.json");
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    if (!data || !data.tiers || !data.tiers.easy || !data.tiers.hard) return;
+    quizState.data = data;
+    renderParshaQuiz();
+  } catch (err) {
+    console.warn("Викторина недели недоступна:", err);
+  }
+}
+
+function switchQuizTier(tierKey) {
+  if (!quizState.data || !quizState.data.tiers[tierKey]) return;
+  quizState.tier = tierKey;
+  quizState.index = 0;
+  quizState.score = 0;
+  quizState.selectedIndex = null;
+  quizState.finished = false;
+  renderParshaQuiz();
+}
+
+function getQuizVerdict(score, total) {
+  const ratio = total > 0 ? score / total : 0;
+  if (ratio === 1) return "Безупречно! Глубокое понимание недельной главы и источников.";
+  if (ratio >= 0.8) return "Отличный результат! Уверенное знание комментариев и деталей главы.";
+  if (ratio >= 0.6) return "Хороший уровень! Осталось освежить пару тонкостей в источниках.";
+  return "Отличный повод заглянуть в главу с комментарием Раши и сихот Ребе.";
+}
+
+function renderParshaQuiz() {
+  const slot = document.getElementById("parshaQuizSlot");
+  if (!slot || !quizState.data) return;
+
+  const data = quizState.data;
+  const tierObj = data.tiers[quizState.tier];
+  const questions = Array.isArray(tierObj.questions) ? tierObj.questions : [];
+  if (questions.length === 0) return;
+
+  const card = document.createElement("section");
+  card.className = "parsha-quiz-card";
+  card.setAttribute("aria-label", `Викторина недели: ${data.parsha}`);
+
+  const header = document.createElement("div");
+  header.className = "quiz-header";
+
+  const titleGroup = document.createElement("div");
+  titleGroup.className = "quiz-title-group";
+
+  const eyebrow = document.createElement("div");
+  eyebrow.className = "quiz-eyebrow";
+  const diamond = document.createElement("span");
+  diamond.className = "diamond";
+  const eyebrowText = document.createElement("span");
+  eyebrowText.textContent = "Викторина недели • " + tierObj.subtitle;
+  eyebrow.append(diamond, eyebrowText);
+
+  const headingRow = document.createElement("div");
+  headingRow.className = "quiz-heading-row";
+  const heading = document.createElement("h2");
+  heading.className = "quiz-heading";
+  heading.textContent = `Глава ${data.parsha}`;
+  const ref = document.createElement("span");
+  ref.className = "quiz-parsha-ref";
+  ref.textContent = data.parshaRef || "";
+  headingRow.append(heading, ref);
+
+  titleGroup.append(eyebrow, headingRow);
+
+  const toggle = document.createElement("div");
+  toggle.className = "quiz-tier-toggle";
+  toggle.setAttribute("role", "tablist");
+  toggle.setAttribute("aria-label", "Уровень сложности викторины");
+
+  ["easy", "hard"].forEach((key) => {
+    const t = data.tiers[key];
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = quizState.tier === key ? "quiz-tier-btn active" : "quiz-tier-btn";
+    btn.textContent = t.label;
+    btn.setAttribute("role", "tab");
+    btn.setAttribute("aria-selected", quizState.tier === key ? "true" : "false");
+    btn.onclick = () => switchQuizTier(key);
+    toggle.appendChild(btn);
+  });
+
+  header.append(titleGroup, toggle);
+  card.appendChild(header);
+
+  if (quizState.finished) {
+    const resultBox = document.createElement("div");
+    resultBox.className = "quiz-result-box";
+
+    const banner = document.createElement("div");
+    banner.className = "quiz-score-banner";
+
+    const scoreMain = document.createElement("div");
+    scoreMain.className = "quiz-score-main";
+    const scoreLabel = document.createElement("div");
+    scoreLabel.className = "quiz-score-label";
+    scoreLabel.textContent = `Уровень: ${tierObj.label}`;
+    const scoreValue = document.createElement("div");
+    scoreValue.className = "quiz-score-value";
+    scoreValue.textContent = `${quizState.score} из ${questions.length}`;
+    scoreMain.append(scoreLabel, scoreValue);
+
+    const verdict = document.createElement("p");
+    verdict.className = "quiz-score-verdict";
+    verdict.textContent = getQuizVerdict(quizState.score, questions.length);
+
+    banner.append(scoreMain, verdict);
+    resultBox.appendChild(banner);
+
+    const shareUrl = `${window.location.origin}${window.location.pathname}`;
+    const shareText = `Викторина АТО по главе ${data.parsha} (${tierObj.label}): мой результат — ${quizState.score} из ${questions.length}!`;
+
+    const actions = document.createElement("div");
+    actions.className = "quiz-result-actions";
+
+    const tgLink = document.createElement("a");
+    tgLink.className = "quiz-tg-btn";
+    tgLink.href = `https://t.me/share/url?url=${encodeURIComponent(shareUrl)}&text=${encodeURIComponent(shareText)}`;
+    tgLink.target = "_blank";
+    tgLink.rel = "noopener noreferrer";
+    tgLink.textContent = "Поделиться в Telegram ↗";
+
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "quote-btn";
+    copyBtn.textContent = "Скопировать результат";
+    copyBtn.onclick = async () => {
+      const fullCopy = `${shareText}\n${shareUrl}`;
+      try {
+        await navigator.clipboard.writeText(fullCopy);
+        copyBtn.textContent = "✓ Скопировано";
+        setTimeout(() => {
+          copyBtn.textContent = "Скопировать результат";
+        }, 2000);
+      } catch (_) {
+        prompt("Скопируйте результат:", fullCopy);
+      }
+    };
+
+    const retryBtn = document.createElement("button");
+    retryBtn.type = "button";
+    retryBtn.className = "quote-btn";
+    retryBtn.textContent = "Пройти снова";
+    retryBtn.onclick = () => switchQuizTier(quizState.tier);
+
+    const otherKey = quizState.tier === "easy" ? "hard" : "easy";
+    const otherBtn = document.createElement("button");
+    otherBtn.type = "button";
+    otherBtn.className = "quote-btn primary";
+    otherBtn.textContent = `Уровень «${data.tiers[otherKey].label}» →`;
+    otherBtn.onclick = () => switchQuizTier(otherKey);
+
+    actions.append(tgLink, copyBtn, retryBtn, otherBtn);
+    resultBox.appendChild(actions);
+
+    card.appendChild(resultBox);
+    slot.innerHTML = "";
+    slot.appendChild(card);
+    return;
+  }
+
+  const currentQ = questions[quizState.index];
+  const answered = quizState.selectedIndex !== null;
+
+  const metaBar = document.createElement("div");
+  metaBar.className = "quiz-meta-bar";
+  const qCounter = document.createElement("span");
+  qCounter.textContent = `Вопрос ${quizState.index + 1} из ${questions.length}`;
+  const scoreCounter = document.createElement("span");
+  scoreCounter.textContent = `Верно: ${quizState.score}`;
+  metaBar.append(qCounter, scoreCounter);
+
+  const progressTrack = document.createElement("div");
+  progressTrack.className = "quiz-progress-track";
+  const progressFill = document.createElement("div");
+  progressFill.className = "quiz-progress-fill";
+  const stepProgress = ((quizState.index + (answered ? 1 : 0)) / questions.length) * 100;
+  progressFill.style.width = `${Math.round(stepProgress)}%`;
+  progressTrack.appendChild(progressFill);
+
+  const qText = document.createElement("div");
+  qText.className = "quiz-question-text";
+  qText.textContent = currentQ.question;
+
+  const optionsWrap = document.createElement("div");
+  optionsWrap.className = "quiz-options";
+  const letters = ["А", "Б", "В", "Г"];
+
+  currentQ.options.forEach((optText, idx) => {
+    const optBtn = document.createElement("button");
+    optBtn.type = "button";
+    optBtn.className = "quiz-option-btn";
+    optBtn.disabled = answered;
+
+    if (answered) {
+      if (idx === currentQ.correctIndex) {
+        optBtn.classList.add("is-correct");
+      } else if (idx === quizState.selectedIndex) {
+        optBtn.classList.add("is-wrong");
+      }
+    }
+
+    const badge = document.createElement("span");
+    badge.className = "quiz-option-letter";
+    badge.textContent = letters[idx] || String(idx + 1);
+
+    const textSpan = document.createElement("span");
+    textSpan.textContent = optText;
+
+    optBtn.append(badge, textSpan);
+    optBtn.onclick = () => {
+      if (quizState.selectedIndex !== null) return;
+      quizState.selectedIndex = idx;
+      if (idx === currentQ.correctIndex) {
+        quizState.score += 1;
+      }
+      renderParshaQuiz();
+    };
+    optionsWrap.appendChild(optBtn);
+  });
+
+  card.append(metaBar, progressTrack, qText, optionsWrap);
+
+  if (answered) {
+    const isCorrect = quizState.selectedIndex === currentQ.correctIndex;
+    const fb = document.createElement("div");
+    fb.className = `quiz-feedback ${isCorrect ? "correct" : "wrong"}`;
+
+    const fbStatus = document.createElement("div");
+    fbStatus.className = "quiz-feedback-status";
+    fbStatus.textContent = isCorrect ? "✓ Верно" : "✕ Неверно";
+
+    const fbText = document.createElement("div");
+    fbText.className = "quiz-feedback-text";
+    fbText.textContent = currentQ.explanation;
+
+    const fbSource = document.createElement("div");
+    fbSource.className = "quiz-source-line";
+    fbSource.textContent = `Источник: ${currentQ.source}`;
+
+    fb.append(fbStatus, fbText, fbSource);
+
+    const footerActions = document.createElement("div");
+    footerActions.className = "quiz-footer-actions";
+    const nextBtn = document.createElement("button");
+    nextBtn.type = "button";
+    nextBtn.className = "quote-btn primary";
+    const isLast = quizState.index >= questions.length - 1;
+    nextBtn.textContent = isLast ? "Показать результат →" : "Следующий вопрос →";
+    nextBtn.onclick = () => {
+      if (isLast) {
+        quizState.finished = true;
+      } else {
+        quizState.index += 1;
+        quizState.selectedIndex = null;
+      }
+      renderParshaQuiz();
+    };
+    footerActions.appendChild(nextBtn);
+
+    card.append(fb, footerActions);
+  }
+
+  slot.innerHTML = "";
+  slot.appendChild(card);
+}
+
 init();
 loadMoscowZmanim();
+loadParshaQuiz();
 const scrollTopBtn = document.getElementById("scrollTopBtn");
 if (scrollTopBtn) {
   window.addEventListener("scroll", () => {
