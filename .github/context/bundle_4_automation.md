@@ -1,5 +1,5 @@
 # КОНТЕКСТ 4 • БОТ, ПРОМПТЫ И GITHUB ACTIONS (АТО • תשפ״ז)
-_Автоматически собрано из ветки `main`: 2026-12-16 09:27 UTC_
+_Автоматически собрано из ветки `main`: 2026-12-16 09:30 UTC_
 
 ---
 
@@ -2812,6 +2812,11 @@ on:
           - auto
           - article
           - date
+          - site_update
+      update_notes:
+        description: 'Заметки редакции для анонса обновления сайта (для post_mode=site_update)'
+        required: false
+        default: ''
       force_resend:
         description: 'Игнорировать журнал уже отправленных (true/false)'
         required: false
@@ -2826,6 +2831,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 10
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -2833,7 +2840,9 @@ jobs:
           python-version: '3.11'
 
       - name: Install dependencies
-        run: pip install --quiet requests pymupdf pillow
+        run: |
+          pip install --quiet requests pymupdf pillow playwright
+          python3 -m playwright install --with-deps chromium
 
       - name: Generate and send Telegram drafts
         env:
@@ -2843,10 +2852,13 @@ jobs:
           TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
           TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
           PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+          UNSPLASH_ACCESS_KEY: ${{ secrets.UNSPLASH_ACCESS_KEY }}
           PHOTO_BANK_CSV_URL: ${{ secrets.PHOTO_BANK_CSV_URL }}
           TG_COVERS_CSV_URL: ${{ secrets.TG_COVERS_CSV_URL }}
+          TG_PROMPTS_CSV_URL: ${{ secrets.TG_PROMPTS_CSV_URL }}
           ARTICLE_QUERY: ${{ github.event.inputs.article_query }}
           POST_MODE: ${{ github.event.inputs.post_mode }}
+          UPDATE_NOTES: ${{ github.event.inputs.update_notes }}
           FORCE_RESEND: ${{ github.event.inputs.force_resend }}
         run: python3 scripts/generate_tg_drafts.py
 
