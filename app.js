@@ -1433,7 +1433,8 @@ function renderNewsSection(area, query) {
     { id: "ALL", label: "Все публикации" },
     { id: "Новость ешивы", label: "Новости ешивы" },
     { id: "Новый выпуск", label: "Новые выпуски" },
-    { id: "Спойлер", label: "Спойлеры" }
+    { id: "Спойлер", label: "Спойлеры" },
+    { id: "Обновление сайта", label: "Обновления сайта" }
   ];
 
   categories.forEach(cat => {
@@ -1476,6 +1477,7 @@ function renderNewsSection(area, query) {
     const typeLower = (item.type || "").toLowerCase();
     if (typeLower.includes("выпуск")) typeClass += " news-release";
     else if (typeLower.includes("спойлер")) typeClass += " news-spoiler";
+    else if (typeLower.includes("обновлен") || typeLower.includes("сайт")) typeClass += " news-site-update";
     card.className = typeClass;
     card.style.animationDelay = `${Math.min(index * 55, 450)}ms`;
 

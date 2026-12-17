@@ -10,6 +10,10 @@ permissions:
   contents: write
   actions: write
 
+concurrency:
+  group: tg-intake
+  cancel-in-progress: false
+
 jobs:
   tg-intake:
     runs-on: ubuntu-latest
@@ -36,6 +40,7 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
           TG_INTAKE_CHAT_ID: ${{ secrets.TG_INTAKE_CHAT_ID }}
           TG_INTAKE_TOPIC_ID: ${{ secrets.TG_INTAKE_TOPIC_ID }}
+          TG_ALLOWED_USERS: ${{ secrets.TG_ALLOWED_USERS }}
           TG_OFFSET_FILE: .github/tg_intake_offset.json
         run: python3 scripts/tg_article_intake.py
 
@@ -47,7 +52,17 @@ jobs:
           if [ -n "$(git status --porcelain .github/tg_intake_offset.json)" ]; then
             git add .github/tg_intake_offset.json
             git commit -m "chore: update Telegram intake offset [skip ci]"
-            git push
+            for attempt in 1 2 3; do
+              git pull --rebase --autostash origin main
+              if git push origin HEAD:main; then
+                echo "Pushed intake offset on attempt $attempt."
+                exit 0
+              fi
+              echo "Push rejected (attempt $attempt/3), retrying..."
+              sleep 2
+            done
+            echo "Failed to push intake offset after 3 attempts." >&2
+            exit 1
           else
             echo "No intake offset changes to commit."
           fi

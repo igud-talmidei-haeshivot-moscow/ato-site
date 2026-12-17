@@ -585,8 +585,8 @@ def generate_site_update_with_gemini(
     )
     if SITE_BASE_URL not in text:
         text = f"{text.rstrip()}\n\nОткрыть обновление на сайте АТО: {SITE_BASE_URL}"
-    if "#обновление" not in text.lower():
-        text = f"{text.rstrip()}\n\n#обновление"
+    if not any(tag in text.lower() for tag in ("#обновление_сайта", "#обновлениесайта", "#обновления_сайта", "#обновлениясайта", "#обновление")):
+        text = f"{text.rstrip()}\n\n#обновление_сайта"
     return re.sub(r"\n{3,}", "\n\n", text).strip()
 
 
