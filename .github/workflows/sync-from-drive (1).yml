@@ -1,0 +1,153 @@
+name: Sync Files from Google Drive Deploy Queue
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 * * * *'
+  push:
+    branches: [ main ]
+    paths:
+      - '.github/workflows/sync-from-drive.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install PyYAML for workflow validation
+        run: pip install pyyaml
+
+      - name: Fetch Deploy_Queue and sync changed files
+        run: |
+          python3 - << 'EOF'
+          import csv
+          import io
+          import json
+          import os
+          import py_compile
+          import re
+          import subprocess
+          import sys
+          import tempfile
+          import urllib.request
+          from pathlib import Path
+
+          import yaml
+
+          SHEET_ID = "1LfdjFX7AtPS-s8mzWMTcWnDHw6ABnSsO6uHakRDrdG4"
+          CSV_URL = f"https://docs.google.com/spreadsheets/d/{SHEET_ID}/gviz/tq?tqx=out:csv&sheet=Deploy_Queue"
+          UA = "Mozilla/5.0 (compatible; ATO-Deploy-Bot/1.0)"
+
+          req = urllib.request.Request(CSV_URL, headers={"User-Agent": UA})
+          with urllib.request.urlopen(req, timeout=30) as resp:
+              text = resp.read().decode("utf-8")
+
+          rows = list(csv.DictReader(io.StringIO(text)))
+          print(f"Deploy_Queue rows fetched: {len(rows)}")
+
+          def extract_drive_id(val: str) -> str:
+              val = (val or "").strip()
+              m = re.search(r"(?:drive\.google\.com/file/d/|[?&]id=)([a-zA-Z0-9_-]+)", val)
+              return m.group(1) if m else val
+
+          def validate_file(path: Path, raw_bytes: bytes) -> None:
+              suffix = path.suffix.lower()
+              with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tf:
+                  tf.write(raw_bytes)
+                  tmp_path = Path(tf.name)
+              try:
+                  if suffix == ".py":
+                      py_compile.compile(str(tmp_path), doraise=True)
+                  elif suffix == ".json":
+                      json.loads(raw_bytes.decode("utf-8"))
+                  elif suffix == ".js":
+                      res = subprocess.run(["node", "--check", str(tmp_path)], capture_output=True, text=True)
+                      if res.returncode != 0:
+                          raise RuntimeError(f"node --check failed for {path}: {res.stderr}")
+                  elif suffix in (".yml", ".yaml"):
+                      yaml.safe_load(raw_bytes.decode("utf-8"))
+              finally:
+                  tmp_path.unlink(missing_ok=True)
+
+          changed_messages = []
+          for row in rows:
+              enabled = str(row.get("enabled", "")).strip().upper()
+              if enabled not in ("TRUE", "1", "YES"):
+                  continue
+
+              target_raw = (row.get("target_path") or "").strip().lstrip("/")
+              file_id = extract_drive_id(row.get("drive_file_id") or "")
+              commit_msg = (row.get("commit_message") or "").strip()
+
+              if not target_raw or not file_id:
+                  continue
+              if ".." in Path(target_raw).parts:
+                  print(f"Skipping unsafe path: {target_raw}")
+                  continue
+
+              target_path = Path(target_raw)
+              new_bytes = b""
+              for dl_url in (
+                  f"https://drive.usercontent.google.com/download?id={file_id}&export=download&confirm=t",
+                  f"https://drive.google.com/uc?export=download&confirm=t&id={file_id}",
+              ):
+                  dl_req = urllib.request.Request(dl_url, headers={"User-Agent": UA})
+                  with urllib.request.urlopen(dl_req, timeout=45) as dl_resp:
+                      cand_bytes = dl_resp.read()
+                  if target_path.suffix.lower() in (".html", ".htm") or not cand_bytes.lstrip().startswith((b"<!DOCTYPE html", b"<html")):
+                      new_bytes = cand_bytes
+                      break
+                  new_bytes = cand_bytes
+
+              if target_path.suffix.lower() not in (".html", ".htm") and new_bytes.lstrip().startswith((b"<!DOCTYPE html", b"<html")):
+                  raise RuntimeError(f"Drive returned HTML instead of file content for {target_raw} (id={file_id}). Check sharing permissions.")
+
+              old_bytes = target_path.read_bytes() if target_path.exists() else None
+              if old_bytes == new_bytes:
+                  print(f"Unchanged: {target_raw}")
+                  continue
+
+              validate_file(target_path, new_bytes)
+              target_path.parent.mkdir(parents=True, exist_ok=True)
+              target_path.write_bytes(new_bytes)
+              print(f"Updated & validated: {target_raw} ({len(new_bytes)} bytes)")
+              if commit_msg:
+                  changed_messages.append(commit_msg)
+
+          msg_file = Path("/tmp/ato_deploy_commit_msg.txt")
+          if changed_messages:
+              if len(changed_messages) == 1:
+                  msg_file.write_text(changed_messages[0], encoding="utf-8")
+              else:
+                  summary = "Auto-sync updated files from Google Drive Deploy_Queue\n\n" + "\n".join(f"- {m}" for m in changed_messages)
+                  msg_file.write_text(summary, encoding="utf-8")
+          else:
+              msg_file.write_text("Auto-sync updated files from Google Drive Deploy_Queue", encoding="utf-8")
+          EOF
+
+      - name: Commit and push synced changes
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if ! git diff --staged --quiet; then
+            git commit -F /tmp/ato_deploy_commit_msg.txt
+            git push
+          else
+            echo "No changes to commit."
+          fi
