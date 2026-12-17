@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 jobs:
   tg-intake:
@@ -24,12 +25,15 @@ jobs:
       - name: Install dependencies
         run: pip install --quiet requests
 
-      - name: Poll Telegram and upload articles to Drive
+      - name: Poll Telegram and handle articles/commands
         env:
           PYTHONUNBUFFERED: '1'
           PYTHONDONTWRITEBYTECODE: '1'
           TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
           GAS_INTAKE_WEBHOOK_URL: ${{ secrets.GAS_INTAKE_WEBHOOK_URL }}
+          SYNC_PAT: ${{ secrets.SYNC_PAT }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
           TG_INTAKE_CHAT_ID: ${{ secrets.TG_INTAKE_CHAT_ID }}
           TG_INTAKE_TOPIC_ID: ${{ secrets.TG_INTAKE_TOPIC_ID }}
           TG_OFFSET_FILE: .github/tg_intake_offset.json
