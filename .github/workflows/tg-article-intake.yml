@@ -1,0 +1,49 @@
+name: Telegram Article Intake to Google Drive
+
+on:
+  schedule:
+    # Каждые 15 минут
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  tg-intake:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install --quiet requests
+
+      - name: Poll Telegram and upload articles to Drive
+        env:
+          PYTHONUNBUFFERED: '1'
+          PYTHONDONTWRITEBYTECODE: '1'
+          TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          GAS_INTAKE_WEBHOOK_URL: ${{ secrets.GAS_INTAKE_WEBHOOK_URL }}
+          TG_INTAKE_CHAT_ID: ${{ secrets.TG_INTAKE_CHAT_ID }}
+          TG_INTAKE_TOPIC_ID: ${{ secrets.TG_INTAKE_TOPIC_ID }}
+          TG_OFFSET_FILE: .github/tg_intake_offset.json
+        run: python3 scripts/tg_article_intake.py
+
+      - name: Commit Telegram offset if updated
+        run: |
+          rm -rf scripts/__pycache__
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [ -n "$(git status --porcelain .github/tg_intake_offset.json)" ]; then
+            git add .github/tg_intake_offset.json
+            git commit -m "chore: update Telegram intake offset [skip ci]"
+            git push
+          else
+            echo "No intake offset changes to commit."
+          fi
