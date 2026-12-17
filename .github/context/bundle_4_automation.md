@@ -1,5 +1,5 @@
 # КОНТЕКСТ 4 • БОТ, ПРОМПТЫ И GITHUB ACTIONS (АТО • תשפ״ז)
-_Автоматически собрано из ветки `main`: 2026-12-17 06:01 UTC_
+_Автоматически собрано из ветки `main`: 2026-12-17 09:10 UTC_
 
 ---
 
@@ -416,32 +416,62 @@ def load_prompt_template(mode: str) -> str:
 def gather_site_update_context() -> tuple[str, str]:
     import subprocess
 
+    user_facing_prefixes = ("data/", "audio/")
+    user_facing_exact = {"index.html", "style.css", "app.js", "manifest.json", "sw.js", "logo.png"}
+
+    def _is_user_facing(path: str) -> bool:
+        p = path.strip()
+        return p in user_facing_exact or p.startswith(user_facing_prefixes)
+
+    user_commits: list[str] = []
+    user_files: list[str] = []
+    try:
+        raw_log = subprocess.check_output(
+            ["git", "log", "-n", "15", "--name-only", "--pretty=format:COMMIT|%h|%ad|%s", "--date=short"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+            timeout=10,
+        )
+        cur_msg = ""
+        cur_files: list[str] = []
+        blocks: list[tuple[str, list[str]]] = []
+        for line in raw_log.splitlines():
+            if line.startswith("COMMIT|"):
+                if cur_msg:
+                    blocks.append((cur_msg, cur_files))
+                cur_msg = line
+                cur_files = []
+            elif line.strip():
+                cur_files.append(line.strip())
+        if cur_msg:
+            blocks.append((cur_msg, cur_files))
+
+        for msg, files in blocks:
+            uf = [f for f in files if _is_user_facing(f)]
+            if uf and "[skip ci]" not in msg:
+                parts = msg.split("|", 3)
+                subj = parts[3] if len(parts) > 3 else msg
+                date_str = parts[2] if len(parts) > 2 else ""
+                user_commits.append(f"- {date_str}: {subj}".strip())
+                for f in uf:
+                    if f not in user_files:
+                        user_files.append(f)
+                if len(user_commits) >= 5:
+                    break
+    except Exception:
+        pass
+
     git_lines: list[str] = []
-    try:
-        log_out = subprocess.check_output(
-            ["git", "log", "-n", "8", "--pretty=format:%h %ad %s", "--date=short"],
-            text=True,
-            stderr=subprocess.DEVNULL,
-            timeout=10,
-        ).strip()
-        if log_out:
-            git_lines.append("Коммиты:\n" + log_out)
-    except Exception:
-        pass
+    if user_commits:
+        git_lines.append("Недавние обновления интерфейса и разделов сайта:\n" + "\n".join(user_commits))
+    if user_files:
+        git_lines.append("Обновлённые разделы сайта: " + ", ".join(user_files))
 
-    try:
-        diff_out = subprocess.check_output(
-            ["git", "diff", "--name-only", "HEAD~5..HEAD"],
-            text=True,
-            stderr=subprocess.DEVNULL,
-            timeout=10,
-        ).strip()
-        if diff_out:
-            git_lines.append("Изменённые файлы:\n" + diff_out)
-    except Exception:
-        pass
-
-    git_context = "\n\n".join(git_lines) if git_lines else "История коммитов недоступна (shallow clone)."
+    git_context = (
+        "\n\n".join(git_lines)
+        if git_lines
+        else "Пользовательские обновления сайта: свежие материалы и разделы (см. актуальные разделы сайта ниже)."
+    )
 
     site_parts: list[str] = []
     quiz_path = Path("data/quiz.json")
@@ -452,7 +482,7 @@ def gather_site_update_context() -> tuple[str, str]:
             topics = sorted({str(x.get("topic", "")).strip() for x in items if x.get("topic")})
             levels = sorted({str(x.get("level", "")).strip() for x in items if x.get("level")})
             site_parts.append(
-                f"Раздел квизов (data/quiz.json): {len(items)} вопросов; "
+                f"Раздел квизов на сайте: {len(items)} вопросов; "
                 f"темы: {', '.join(topics) or '—'}; уровни: {', '.join(levels) or '—'}."
             )
         except Exception:
@@ -464,8 +494,8 @@ def gather_site_update_context() -> tuple[str, str]:
             html_txt = index_path.read_text(encoding="utf-8")
             tabs = re.findall(r'data-mode=["\']([^"\']+)["\'][^>]*>([^<]+)<', html_txt)
             if tabs:
-                tab_str = ", ".join(f"{label.strip()} ({mode})" for mode, label in tabs)
-                site_parts.append(f"Вкладки сайта (index.html): {tab_str}")
+                tab_str = ", ".join(label.strip() for _, label in tabs if label.strip())
+                site_parts.append(f"Основные разделы сайта: {tab_str}")
         except Exception:
             pass
 
@@ -1268,7 +1298,7 @@ def plan_visuals_with_gemini(
 2. В `chabadpedia_en_queries` дай 3 точных запроса НА АНГЛИЙСКОМ для Chabadpedia (например: "Hey Teves", "5 Tevet", "Didan Notzach", "770", "Chabad Library", "Farbrengen").
 3. В `rebbedrive_queries` дай 3 коротких запроса НА АНГЛИЙСКОМ (1–3 слова) для RebbeDrive, JEM Living Archive и Chabad.org. Используй ашкеназскую транслитерацию дат и терминов Хабада: "Hey Teves", "Hei Teves", "Didan Notzach", "Seforim", "Yud Tes Kislev", "Farbrengen", "770", "Dollars", "Frierdiker Rebbe".
 4. В `wikimedia_queries` дай 2 запроса НА АНГЛИЙСКОМ для исторических мест, городов, старинных книг и свитков.
-5. В `stock_queries` дай 2 предметных атмосферных запроса НА АНГЛИЙСКОМ без абстракций (пример: "open antique book warm light", "shabbat candles glowing dark").
+5. В `stock_queries` дай 2 предметных атмосферных запроса НА АНГЛИЙСКОМ без абстракций (пример: "open antique book on wooden table", "old jewish library shelves warm light", "shabbat candles glowing dark"). НЕ составляй запросы, ведущие на каталожные/магазинные фото книг на белом фоне; разнообразь темы слотов — не дублируй общие портреты Ребе или фарбренгены в каждом слоте, подбирай конкретные места, книги и сцены учёбы.
 6. В `bank_keywords` пиши 1–2 русских ключевых слова только по узкой теме слота (не пиши общее слово "Ребе", если статья не о конкретном файле из списка).
 7. Подготовь ровно {slot_count} визуальных слота в тексте.
 
@@ -2141,11 +2171,13 @@ def curate_candidates_with_vision(
 ЧЕК-ЛИСТ ОТСЕВА:
 1. Нескромные изображения (строго соблюдай стандарты цниюта хасидской ешивы).
 2. Любые сканы страниц книг, листов Талмуда («בבלי»), газетных полос, документов и сплошного текста без живой фотографии.
-3. Водяные знаки коммерческих стоков (Shutterstock, Getty, iStock, Alamy, Depositphotos) или крупный текст по центру кадра (маленькая угловая отметка «JEM» или «RebbeDrive» в углу допустима).
-4. Размытые кадры, обрезанные лица/головы, искажённый ивритский текст.
+3. Современные студийные/магазинные вырезки и предметные фото книг на однотонном белом или студийном фоне (например, ряд томов «Мишне Тора» на белом фоне) — ОТКЛОНЯЙ. Выбирай живые архивные снимки, старинные титульные листы, раскрытые книги на столе, полки библиотеки или сцены учёбы.
+4. Водяные знаки коммерческих стоков (Shutterstock, Getty, iStock, Alamy, Depositphotos) или крупный текст по центру кадра (маленькая угловая отметка «JEM» или «RebbeDrive» в углу допустима).
+5. Размытые кадры, обрезанные лица/головы, искажённый ивритский текст.
 
 ЗАДАЧА:
-Отобрать до {photo_count} РАЗНООБРАЗНЫХ, реально подходящих живых фотографий (фарбренгены, 770, библиотеки сфарим, портреты Ребе, хасидские события, общие фото ешивы) с честными подписями по фактам изображения.
+Отобрать до {photo_count} РАЗНООБРАЗНЫХ, реально подходящих живых фотографий (фарбренгены, 770, библиотеки сфарим, портреты Ребе, хасидские события, сцены учёбы) с честными подписями по фактам изображения.
+ВАЖНО ПО РАЗНООБРАЗИЮ: если слот посвящён конкретной теме, книге или историческому месту, снижай оценку (`score`) общим портретам Ребе и однотипным кадрам фарбренгена, чтобы итоговая подборка не повторяла один и тот же тип снимка.
 
 Верни строго JSON:
 {{
@@ -2154,10 +2186,10 @@ def curate_candidates_with_vision(
       "candidate_num": 1,
       "slot_id": 1,
       "score": 9,
+      "visual_type": "portrait_rebbe | farbrengen | book_seforim | place_770 | archival_event | study_scene",
       "placement_ru": "Куда поставить в статье",
       "caption_ru": "Готовая аккуратная журнальная подпись на русском",
-      "why_ru": "1 короткое предложение, почем
-      у кадр сильный и подходит"
+      "why_ru": "1 короткое предложение, почему кадр сильный и подходит"
     }}
   ],
   "rejected_summary_ru": "Кратко (1 строка), почему отсеяны остальные"
@@ -2215,6 +2247,7 @@ def curate_candidates_with_vision(
             used_local.add(c_num)
             base = dict(loaded_map[c_num])
             base["score"] = int(sel.get("score") or 8)
+            base["visual_type"] = (sel.get("visual_type") or "").strip().lower()
             base["placement_ru"] = sel.get("placement_ru") or "По смыслу в тексте"
             base["caption_ru"] = sel.get("caption_ru") or base["title"]
             base["why_ru"] = sel.get("why_ru") or ""
@@ -2224,7 +2257,34 @@ def curate_candidates_with_vision(
         plan["_rejected_note"] = " | ".join(dict.fromkeys(rejected_notes))[:300]
 
     picks.sort(key=lambda x: (-int(x.get("score") or 0), -int(x.get("priority") or 0)))
-    return picks[:photo_count]
+
+    # Ограничиваем повторяющиеся общие портреты Ребе и фарбренгены (макс. 1 каждого типа,
+    # если сам слот явно не запрашивает портрет или фарбренген).
+    slot_lookup = {s.get("id"): s for s in plan.get("slots", []) if isinstance(s, dict)}
+    final_picks: list[dict] = []
+    type_counts: dict[str, int] = {}
+    for cand in picks:
+        vtype = cand.get("visual_type") or ""
+        if vtype in ("portrait_rebbe", "farbrengen"):
+            slot_info = slot_lookup.get(cand.get("slot_id"), {})
+            slot_text = (
+                f"{slot_info.get('placement_ru', '')} {cand.get('placement_ru', '')}"
+            ).lower()
+            explicitly_requested = (
+                ("портрет" in slot_text or "ребе" in slot_text)
+                if vtype == "portrait_rebbe"
+                else ("фарбренген" in slot_text or "farbrengen" in slot_text)
+            )
+            if not explicitly_requested and type_counts.get(vtype, 0) >= 1:
+                continue
+        type_counts[vtype] = type_counts.get(vtype, 0) + 1
+        final_picks.append(cand)
+        if len(final_picks) >= photo_count:
+            break
+
+    if not final_picks and picks:
+        final_picks = picks[:photo_count]
+    return final_picks
 
 
 # ================= ПУБЛИЧНАЯ ФУНКЦИЯ =================
