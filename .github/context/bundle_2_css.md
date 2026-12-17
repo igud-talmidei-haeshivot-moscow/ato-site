@@ -1,5 +1,5 @@
 # КОНТЕКСТ 2 • СТИЛИ CSS (АТО • תשפ״ז)
-_Автоматически собрано из ветки `main`: 2026-12-17 15:01 UTC_
+_Автоматически собрано из ветки `main`: 2026-12-17 15:41 UTC_
 
 ---
 
@@ -2794,6 +2794,16 @@ body.player-open footer {
 
 .card.news-release .card-top {
   background: linear-gradient(90deg, var(--navy-deep) 0%, var(--blue-accent) 100%);
+  color: #FFFFFF;
+}
+
+/* Карточка категории «Обновление сайта» в разделе новостей */
+.card.news-site-update {
+  border-top: 3px solid var(--blue-bright);
+}
+
+.card.news-site-update .card-top {
+  background: linear-gradient(90deg, #0D5EA6 0%, var(--blue-bright) 100%);
   color: #FFFFFF;
 }
 /* Двухуровневые фильтры раздела «Нигуним» (Сборник → Тома) */
