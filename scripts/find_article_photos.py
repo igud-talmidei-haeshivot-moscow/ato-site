@@ -436,7 +436,7 @@ def plan_visuals_with_gemini(
 2. В `chabadpedia_en_queries` дай 3 точных запроса НА АНГЛИЙСКОМ для Chabadpedia (например: "Hey Teves", "5 Tevet", "Didan Notzach", "770", "Chabad Library", "Farbrengen").
 3. В `rebbedrive_queries` дай 3 коротких запроса НА АНГЛИЙСКОМ (1–3 слова) для RebbeDrive, JEM Living Archive и Chabad.org. Используй ашкеназскую транслитерацию дат и терминов Хабада: "Hey Teves", "Hei Teves", "Didan Notzach", "Seforim", "Yud Tes Kislev", "Farbrengen", "770", "Dollars", "Frierdiker Rebbe".
 4. В `wikimedia_queries` дай 2 запроса НА АНГЛИЙСКОМ для исторических мест, городов, старинных книг и свитков.
-5. В `stock_queries` дай 2 предметных атмосферных запроса НА АНГЛИЙСКОМ без абстракций (пример: "open antique book warm light", "shabbat candles glowing dark").
+5. В `stock_queries` дай 2 предметных атмосферных запроса НА АНГЛИЙСКОМ без абстракций (пример: "open antique book on wooden table", "old jewish library shelves warm light", "shabbat candles glowing dark"). НЕ составляй запросы, ведущие на каталожные/магазинные фото книг на белом фоне; разнообразь темы слотов — не дублируй общие портреты Ребе или фарбренгены в каждом слоте, подбирай конкретные места, книги и сцены учёбы.
 6. В `bank_keywords` пиши 1–2 русских ключевых слова только по узкой теме слота (не пиши общее слово "Ребе", если статья не о конкретном файле из списка).
 7. Подготовь ровно {slot_count} визуальных слота в тексте.
 
@@ -1309,11 +1309,13 @@ def curate_candidates_with_vision(
 ЧЕК-ЛИСТ ОТСЕВА:
 1. Нескромные изображения (строго соблюдай стандарты цниюта хасидской ешивы).
 2. Любые сканы страниц книг, листов Талмуда («בבלי»), газетных полос, документов и сплошного текста без живой фотографии.
-3. Водяные знаки коммерческих стоков (Shutterstock, Getty, iStock, Alamy, Depositphotos) или крупный текст по центру кадра (маленькая угловая отметка «JEM» или «RebbeDrive» в углу допустима).
-4. Размытые кадры, обрезанные лица/головы, искажённый ивритский текст.
+3. Современные студийные/магазинные вырезки и предметные фото книг на однотонном белом или студийном фоне (например, ряд томов «Мишне Тора» на белом фоне) — ОТКЛОНЯЙ. Выбирай живые архивные снимки, старинные титульные листы, раскрытые книги на столе, полки библиотеки или сцены учёбы.
+4. Водяные знаки коммерческих стоков (Shutterstock, Getty, iStock, Alamy, Depositphotos) или крупный текст по центру кадра (маленькая угловая отметка «JEM» или «RebbeDrive» в углу допустима).
+5. Размытые кадры, обрезанные лица/головы, искажённый ивритский текст.
 
 ЗАДАЧА:
-Отобрать до {photo_count} РАЗНООБРАЗНЫХ, реально подходящих живых фотографий (фарбренгены, 770, библиотеки сфарим, портреты Ребе, хасидские события, общие фото ешивы) с честными подписями по фактам изображения.
+Отобрать до {photo_count} РАЗНООБРАЗНЫХ, реально подходящих живых фотографий (фарбренгены, 770, библиотеки сфарим, портреты Ребе, хасидские события, сцены учёбы) с честными подписями по фактам изображения.
+ВАЖНО ПО РАЗНООБРАЗИЮ: если слот посвящён конкретной теме, книге или историческому месту, снижай оценку (`score`) общим портретам Ребе и однотипным кадрам фарбренгена, чтобы итоговая подборка не повторяла один и тот же тип снимка.
 
 Верни строго JSON:
 {{
@@ -1322,10 +1324,10 @@ def curate_candidates_with_vision(
       "candidate_num": 1,
       "slot_id": 1,
       "score": 9,
+      "visual_type": "portrait_rebbe | farbrengen | book_seforim | place_770 | archival_event | study_scene",
       "placement_ru": "Куда поставить в статье",
       "caption_ru": "Готовая аккуратная журнальная подпись на русском",
-      "why_ru": "1 короткое предложение, почем
-      у кадр сильный и подходит"
+      "why_ru": "1 короткое предложение, почему кадр сильный и подходит"
     }}
   ],
   "rejected_summary_ru": "Кратко (1 строка), почему отсеяны остальные"
@@ -1383,6 +1385,7 @@ def curate_candidates_with_vision(
             used_local.add(c_num)
             base = dict(loaded_map[c_num])
             base["score"] = int(sel.get("score") or 8)
+            base["visual_type"] = (sel.get("visual_type") or "").strip().lower()
             base["placement_ru"] = sel.get("placement_ru") or "По смыслу в тексте"
             base["caption_ru"] = sel.get("caption_ru") or base["title"]
             base["why_ru"] = sel.get("why_ru") or ""
@@ -1392,7 +1395,34 @@ def curate_candidates_with_vision(
         plan["_rejected_note"] = " | ".join(dict.fromkeys(rejected_notes))[:300]
 
     picks.sort(key=lambda x: (-int(x.get("score") or 0), -int(x.get("priority") or 0)))
-    return picks[:photo_count]
+
+    # Ограничиваем повторяющиеся общие портреты Ребе и фарбренгены (макс. 1 каждого типа,
+    # если сам слот явно не запрашивает портрет или фарбренген).
+    slot_lookup = {s.get("id"): s for s in plan.get("slots", []) if isinstance(s, dict)}
+    final_picks: list[dict] = []
+    type_counts: dict[str, int] = {}
+    for cand in picks:
+        vtype = cand.get("visual_type") or ""
+        if vtype in ("portrait_rebbe", "farbrengen"):
+            slot_info = slot_lookup.get(cand.get("slot_id"), {})
+            slot_text = (
+                f"{slot_info.get('placement_ru', '')} {cand.get('placement_ru', '')}"
+            ).lower()
+            explicitly_requested = (
+                ("портрет" in slot_text or "ребе" in slot_text)
+                if vtype == "portrait_rebbe"
+                else ("фарбренген" in slot_text or "farbrengen" in slot_text)
+            )
+            if not explicitly_requested and type_counts.get(vtype, 0) >= 1:
+                continue
+        type_counts[vtype] = type_counts.get(vtype, 0) + 1
+        final_picks.append(cand)
+        if len(final_picks) >= photo_count:
+            break
+
+    if not final_picks and picks:
+        final_picks = picks[:photo_count]
+    return final_picks
 
 
 # ================= ПУБЛИЧНАЯ ФУНКЦИЯ =================

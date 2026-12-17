@@ -16,9 +16,58 @@ def _to_data_uri(raw_bytes: bytes, mime: str = "image/jpeg") -> str:
 
 
 def _load_logo_data_uri() -> str:
-    if LOGO_PATH.exists():
+    if not LOGO_PATH.exists():
+        return ""
+    try:
+        from collections import deque
+
+        with Image.open(LOGO_PATH) as src:
+            im = src.convert("RGBA")
+        w, h = im.size
+        px = im.load()
+
+        # Удаляем внешний белый фон заливкой от краёв, сохраняя белую «א» внутри здания
+        visited = bytearray(w * h)
+        q: deque[tuple[int, int]] = deque()
+        for x in range(w):
+            q.append((x, 0))
+            q.append((x, h - 1))
+        for y in range(h):
+            q.append((0, y))
+            q.append((w - 1, y))
+
+        while q:
+            cx, cy = q.popleft()
+            idx = cy * w + cx
+            if visited[idx]:
+                continue
+            visited[idx] = 1
+            r, g, b, a = px[cx, cy]
+            if r >= 232 and g >= 232 and b >= 232:
+                px[cx, cy] = (r, g, b, 0)
+                if cx > 0:
+                    q.append((cx - 1, cy))
+                if cx + 1 < w:
+                    q.append((cx + 1, cy))
+                if cy > 0:
+                    q.append((cx, cy - 1))
+                if cy + 1 < h:
+                    q.append((cx, cy + 1))
+            elif r >= 200 and g >= 200 and b >= 200:
+                # Мягкое сглаживание кромки
+                lum = (r + g + b) / 3.0
+                new_a = max(0, min(a, int((232 - lum) / 32.0 * 255)))
+                px[cx, cy] = (r, g, b, new_a)
+
+        bbox = im.getbbox()
+        if bbox:
+            im = im.crop(bbox)
+
+        buf = io.BytesIO()
+        im.save(buf, format="PNG", optimize=True)
+        return _to_data_uri(buf.getvalue(), "image/png")
+    except Exception:
         return _to_data_uri(LOGO_PATH.read_bytes(), "image/png")
-    return ""
 
 
 def derive_cover_meta_fallback(draft: str, title: str, occasion: str = "", mode: str = "date") -> dict:
@@ -155,6 +204,9 @@ def build_cover_html(meta: dict, subject_bytes: bytes | None = None) -> str:
 <html lang="ru">
 <head>
 <meta charset="UTF-8" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@1,600&family=Montserrat:wght@700;800;900&display=swap" rel="stylesheet" />
 <style>
   * {{ box-sizing: border-box; margin: 0; padding: 0; }}
   html, body {{
@@ -162,7 +214,7 @@ def build_cover_html(meta: dict, subject_bytes: bytes | None = None) -> str:
     height: 1200px;
     overflow: hidden;
     background: #071A36;
-    font-family: "DejaVu Sans", "Liberation Sans", "Noto Sans", Arial, sans-serif;
+    font-family: "Montserrat", "DejaVu Sans", "Liberation Sans", "Noto Sans", Arial, sans-serif;
   }}
   .canvas {{
     position: relative;
@@ -174,11 +226,38 @@ def build_cover_html(meta: dict, subject_bytes: bytes | None = None) -> str:
       linear-gradient(135deg, #051226 0%, #071A36 48%, #0A274D 100%);
     color: #FFFFFF;
   }}
+  .seforim-shelf {{
+    position: absolute;
+    top: 0;
+    left: 420px;
+    width: 460px;
+    height: 360px;
+    pointer-events: none;
+    z-index: 1;
+    opacity: 0.22;
+    -webkit-mask-image: radial-gradient(ellipse at 50% 25%, rgba(0,0,0,0.95) 0%, rgba(0,0,0,0) 75%);
+    mask-image: radial-gradient(ellipse at 50% 25%, rgba(0,0,0,0.95) 0%, rgba(0,0,0,0) 75%);
+  }}
   .geo-overlay {{
     position: absolute;
     inset: 0;
     pointer-events: none;
-    z-index: 2;
+    z-index: 3;
+  }}
+  .bokeh-layer {{
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 340px;
+    height: 1190px;
+    pointer-events: none;
+    z-index: 3;
+  }}
+  .bokeh {{
+    position: absolute;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(255, 224, 130, 0.72) 0%, rgba(229, 193, 88, 0.22) 45%, rgba(229, 193, 88, 0) 72%);
+    filter: blur(2px);
   }}
   .subject-wrap {{
     position: absolute;
@@ -271,12 +350,12 @@ def build_cover_html(meta: dict, subject_bytes: bytes | None = None) -> str:
     letter-spacing: 1px;
   }}
   .headline {{
-    font-family: "DejaVu Serif", "Liberation Serif", Georgia, serif;
+    font-family: "Montserrat", "DejaVu Sans", "Liberation Sans", "Noto Sans", Arial, sans-serif;
     font-size: {title_size};
-    font-weight: 800;
-    line-height: 1.08;
+    font-weight: 900;
+    line-height: 1.06;
     color: #FFFFFF;
-    letter-spacing: 0.6px;
+    letter-spacing: 0.8px;
     text-shadow: 0 4px 18px rgba(0, 0, 0, 0.45);
     margin-bottom: 30px;
   }}
@@ -295,7 +374,7 @@ def build_cover_html(meta: dict, subject_bytes: bytes | None = None) -> str:
     margin-bottom: 30px;
   }}
   .quote {{
-    font-family: "DejaVu Serif", "Liberation Serif", Georgia, serif;
+    font-family: "Cormorant Garamond", "DejaVu Serif", "Liberation Serif", Georgia, serif;
     font-style: italic;
     font-size: 29px;
     line-height: 1.36;
@@ -319,20 +398,52 @@ def build_cover_html(meta: dict, subject_bytes: bytes | None = None) -> str:
     {subject_html}
     <div class="left-scrim"></div>
 
-    <svg class="geo-overlay" viewBox="0 0 1200 1200" fill="none">
-      <g stroke="#E5C158" stroke-opacity="0.18" stroke-width="1.4">
-        <path d="M980 0 L1200 220 M1060 0 L1200 140 M900 0 L1200 300" />
-        <path d="M960 1200 L1200 960 M1040 1200 L1200 1040 M1110 880 L1200 970" />
-        <polygon points="1090,80 1165,155 1090,230 1015,155" />
-        <polygon points="1080,990 1170,1080 1080,1170 990,1080" />
+    <svg class="seforim-shelf" viewBox="0 0 460 360" fill="none">
+      <g fill="#163D73" stroke="#3666A8" stroke-width="1.5">
+        <rect x="20" y="0" width="44" height="310" rx="3" />
+        <rect x="68" y="8" width="52" height="302" rx="3" />
+        <rect x="124" y="0" width="40" height="310" rx="3" />
+        <rect x="168" y="14" width="56" height="296" rx="3" />
+        <rect x="228" y="4" width="46" height="306" rx="3" />
+        <rect x="278" y="0" width="50" height="310" rx="3" />
+        <rect x="332" y="10" width="48" height="300" rx="3" />
+        <rect x="384" y="0" width="54" height="310" rx="3" />
       </g>
-      <g fill="#F6DF96" fill-opacity="0.45">
-        <circle cx="1115" cy="240" r="3" />
-        <circle cx="1150" cy="310" r="2" />
-        <circle cx="1070" cy="410" r="2.5" />
-        <circle cx="1165" cy="520" r="3" />
-        <circle cx="1120" cy="790" r="2.5" />
-        <circle cx="1160" cy="890" r="2" />
+      <g stroke="#E5C158" stroke-opacity="0.35" stroke-width="2">
+        <line x1="26" y1="68" x2="58" y2="68" />
+        <line x1="74" y1="76" x2="114" y2="76" />
+        <line x1="174" y1="84" x2="218" y2="84" />
+        <line x1="234" y1="72" x2="268" y2="72" />
+        <line x1="284" y1="68" x2="322" y2="68" />
+        <line x1="338" y1="78" x2="374" y2="78" />
+        <line x1="390" y1="70" x2="432" y2="70" />
+      </g>
+    </svg>
+
+    <div class="bokeh-layer">
+      <div class="bokeh" style="width:92px;height:92px;top:95px;right:24px;opacity:0.45;"></div>
+      <div class="bokeh" style="width:44px;height:44px;top:215px;right:78px;opacity:0.55;"></div>
+      <div class="bokeh" style="width:68px;height:68px;top:410px;right:14px;opacity:0.35;"></div>
+      <div class="bokeh" style="width:36px;height:36px;top:630px;right:48px;opacity:0.50;"></div>
+      <div class="bokeh" style="width:84px;height:84px;top:760px;right:18px;opacity:0.42;"></div>
+      <div class="bokeh" style="width:52px;height:52px;top:940px;right:68px;opacity:0.48;"></div>
+    </div>
+
+    <svg class="geo-overlay" viewBox="0 0 1200 1200" fill="none">
+      <g stroke="#E5C158" stroke-opacity="0.28" stroke-width="1.5">
+        <path d="M950 0 L1200 250 M1030 0 L1200 170 M870 0 L1200 330 M1090 0 L940 150 L1090 300 L1200 190" />
+        <path d="M930 1200 L1200 930 M1010 1200 L1200 1010 M1090 850 L1200 960 M1070 1200 L950 1080 L1070 960 L1190 1080" />
+        <polygon points="1090,65 1175,150 1090,235 1005,150" />
+        <polygon points="1080,975 1175,1070 1080,1165 985,1070" />
+      </g>
+      <g fill="#F6DF96" fill-opacity="0.65">
+        <circle cx="1115" cy="240" r="3.2" />
+        <circle cx="1152" cy="310" r="2.2" />
+        <circle cx="1070" cy="410" r="2.8" />
+        <circle cx="1165" cy="520" r="3.4" />
+        <circle cx="1120" cy="790" r="2.8" />
+        <circle cx="1160" cy="890" r="2.2" />
+        <circle cx="1140" cy="145" r="2.5" />
       </g>
     </svg>
 
@@ -381,7 +492,14 @@ def render_ato_cover(
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
         page = browser.new_page(viewport={"width": 1200, "height": 1200})
-        page.set_content(html_doc, wait_until="load")
+        try:
+            page.set_content(html_doc, wait_until="networkidle", timeout=15000)
+        except Exception:
+            page.set_content(html_doc, wait_until="load")
+        try:
+            page.evaluate("() => document.fonts.ready")
+        except Exception:
+            pass
         png_bytes = page.screenshot(type="png")
         browser.close()
 

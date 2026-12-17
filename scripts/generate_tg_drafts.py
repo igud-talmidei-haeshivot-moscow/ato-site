@@ -334,32 +334,62 @@ def load_prompt_template(mode: str) -> str:
 def gather_site_update_context() -> tuple[str, str]:
     import subprocess
 
+    user_facing_prefixes = ("data/", "audio/")
+    user_facing_exact = {"index.html", "style.css", "app.js", "manifest.json", "sw.js", "logo.png"}
+
+    def _is_user_facing(path: str) -> bool:
+        p = path.strip()
+        return p in user_facing_exact or p.startswith(user_facing_prefixes)
+
+    user_commits: list[str] = []
+    user_files: list[str] = []
+    try:
+        raw_log = subprocess.check_output(
+            ["git", "log", "-n", "15", "--name-only", "--pretty=format:COMMIT|%h|%ad|%s", "--date=short"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+            timeout=10,
+        )
+        cur_msg = ""
+        cur_files: list[str] = []
+        blocks: list[tuple[str, list[str]]] = []
+        for line in raw_log.splitlines():
+            if line.startswith("COMMIT|"):
+                if cur_msg:
+                    blocks.append((cur_msg, cur_files))
+                cur_msg = line
+                cur_files = []
+            elif line.strip():
+                cur_files.append(line.strip())
+        if cur_msg:
+            blocks.append((cur_msg, cur_files))
+
+        for msg, files in blocks:
+            uf = [f for f in files if _is_user_facing(f)]
+            if uf and "[skip ci]" not in msg:
+                parts = msg.split("|", 3)
+                subj = parts[3] if len(parts) > 3 else msg
+                date_str = parts[2] if len(parts) > 2 else ""
+                user_commits.append(f"- {date_str}: {subj}".strip())
+                for f in uf:
+                    if f not in user_files:
+                        user_files.append(f)
+                if len(user_commits) >= 5:
+                    break
+    except Exception:
+        pass
+
     git_lines: list[str] = []
-    try:
-        log_out = subprocess.check_output(
-            ["git", "log", "-n", "8", "--pretty=format:%h %ad %s", "--date=short"],
-            text=True,
-            stderr=subprocess.DEVNULL,
-            timeout=10,
-        ).strip()
-        if log_out:
-            git_lines.append("Коммиты:\n" + log_out)
-    except Exception:
-        pass
+    if user_commits:
+        git_lines.append("Недавние обновления интерфейса и разделов сайта:\n" + "\n".join(user_commits))
+    if user_files:
+        git_lines.append("Обновлённые разделы сайта: " + ", ".join(user_files))
 
-    try:
-        diff_out = subprocess.check_output(
-            ["git", "diff", "--name-only", "HEAD~5..HEAD"],
-            text=True,
-            stderr=subprocess.DEVNULL,
-            timeout=10,
-        ).strip()
-        if diff_out:
-            git_lines.append("Изменённые файлы:\n" + diff_out)
-    except Exception:
-        pass
-
-    git_context = "\n\n".join(git_lines) if git_lines else "История коммитов недоступна (shallow clone)."
+    git_context = (
+        "\n\n".join(git_lines)
+        if git_lines
+        else "Пользовательские обновления сайта: свежие материалы и разделы (см. актуальные разделы сайта ниже)."
+    )
 
     site_parts: list[str] = []
     quiz_path = Path("data/quiz.json")
@@ -370,7 +400,7 @@ def gather_site_update_context() -> tuple[str, str]:
             topics = sorted({str(x.get("topic", "")).strip() for x in items if x.get("topic")})
             levels = sorted({str(x.get("level", "")).strip() for x in items if x.get("level")})
             site_parts.append(
-                f"Раздел квизов (data/quiz.json): {len(items)} вопросов; "
+                f"Раздел квизов на сайте: {len(items)} вопросов; "
                 f"темы: {', '.join(topics) or '—'}; уровни: {', '.join(levels) or '—'}."
             )
         except Exception:
@@ -382,8 +412,8 @@ def gather_site_update_context() -> tuple[str, str]:
             html_txt = index_path.read_text(encoding="utf-8")
             tabs = re.findall(r'data-mode=["\']([^"\']+)["\'][^>]*>([^<]+)<', html_txt)
             if tabs:
-                tab_str = ", ".join(f"{label.strip()} ({mode})" for mode, label in tabs)
-                site_parts.append(f"Вкладки сайта (index.html): {tab_str}")
+                tab_str = ", ".join(label.strip() for _, label in tabs if label.strip())
+                site_parts.append(f"Основные разделы сайта: {tab_str}")
         except Exception:
             pass
 
