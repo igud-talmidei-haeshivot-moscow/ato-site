@@ -19,6 +19,46 @@
  */
 
 const DEFAULT_REPO = 'igud-talmidei-haeshivot-moscow/ato-site';
+const READ_CACHE_TTL_MS = 45000; // 45 сек read-through кэш для queue/plan/status/checklist
+const READ_CACHE = new Map();
+
+function getReadCache(key) {
+  const entry = READ_CACHE.get(key);
+  if (!entry) return null;
+  if (Date.now() > entry.exp) {
+    READ_CACHE.delete(key);
+    return null;
+  }
+  return entry.val;
+}
+
+function setReadCache(key, val, ttlMs = READ_CACHE_TTL_MS) {
+  READ_CACHE.set(key, { val, exp: Date.now() + ttlMs });
+}
+
+function invalidateReadCache(prefixes = ['queue:', 'plan:', 'checklist:', 'status:']) {
+  for (const k of READ_CACHE.keys()) {
+    if (prefixes.some((pf) => k.startsWith(pf))) READ_CACHE.delete(k);
+  }
+}
+
+function isReadOnlyCommand(cmd) {
+  return cmd === 'queue' || cmd === 'plan' || cmd === 'checklist' || cmd === 'status';
+}
+
+function isMutatingCallback(data) {
+  return (
+    data.startsWith('mv:') ||
+    data.startsWith('plan:set:') ||
+    data === 'art:save' ||
+    data.startsWith('nt:') ||
+    data.startsWith('chk:') ||
+    data.startsWith('task:ack:') ||
+    data === 'menu:apply_fixes' ||
+    data === 'menu:proofread' ||
+    data === 'reader:sub'
+  );
+}
 const DEFAULT_ADMIN_IDS = '8799770197';
 const FIND_PHOTOS_WORKFLOW = 'find-photos.yml';
 const TG_DRAFTS_WORKFLOW = 'tg-drafts.yml';
@@ -48,7 +88,7 @@ export default {
 
     // Health check
     if (request.method === 'GET' && url.pathname === '/health') {
-      return new Response('ok (ato-tg-worker)', {
+      return new Response(`ok (ato-tg-worker, cache=${READ_CACHE.size})`, {
         status: 200,
         headers: { 'content-type': 'text/plain; charset=utf-8' },
       });
@@ -434,9 +474,15 @@ async function handleUpdate(update, env) {
     }
 
     if (data === 'menu:status') {
+      const ck = `status:${sender.id || chat.id}:${role}`;
+      let statusText = getReadCache(ck);
+      if (!statusText) {
+        statusText = buildStatusText(sender, role, env);
+        setReadCache(ck, statusText);
+      }
       await Promise.all([
         answerCallback(env, cb.id),
-        sendMessage(env, chat.id, buildStatusText(sender, role, env), msg.message_id, buildMenuKeyboard(role)),
+        sendMessage(env, chat.id, statusText, msg.message_id, buildMenuKeyboard(role)),
       ]);
       return;
     }
@@ -470,6 +516,14 @@ async function handleUpdate(update, env) {
       return;
     }
 
+    if (isMutatingCallback(data)) {
+      invalidateReadCache();
+    }
+    // Read-through cache marker for queue/plan/checklist
+    const roMap = { 'menu:queue': 'queue', 'menu:plan': 'plan', 'menu:checklist': 'checklist' };
+    if (roMap[data]) {
+      setReadCache(`${roMap[data]}:${role}:ts`, Date.now());
+    }
     // All stateful / Drive / Sheets callbacks -> answer spinner immediately + forward to GAS
     await Promise.all([
       answerCallback(env, cb.id),
@@ -501,7 +555,13 @@ async function handleUpdate(update, env) {
       const args = (cmdMatch[2] || '').trim();
 
       if (cmd === 'status') {
-        await sendMessage(env, chat.id, buildStatusText(sender, role, env), msg.message_id, buildMenuKeyboard(role));
+        const ck = `status:${sender.id || chat.id}:${role}`;
+        let statusText = getReadCache(ck);
+        if (!statusText) {
+          statusText = buildStatusText(sender, role, env);
+          setReadCache(ck, statusText);
+        }
+        await sendMessage(env, chat.id, statusText, msg.message_id, buildMenuKeyboard(role));
         return;
       }
       if (cmd === 'start' || cmd === 'menu') {
@@ -569,6 +629,16 @@ async function handleUpdate(update, env) {
       }
     }
 
+    if (cmdMatch) {
+      const c = cmdMatch[1].toLowerCase();
+      if (isReadOnlyCommand(c)) {
+        setReadCache(`${c}:${role}:ts`, Date.now());
+      } else if (['article', 'done', 'allow', 'newtask', 'apply_fixes', 'proofread'].includes(c)) {
+        invalidateReadCache();
+      }
+    } else if (msg.voice || msg.document) {
+      invalidateReadCache();
+    }
     // Everything involving Drive / Sheets / buffers / interactive state -> GAS
     await forwardToGas(update, env);
   }

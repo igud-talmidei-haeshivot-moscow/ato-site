@@ -1,0 +1,192 @@
+name: Deploy Bot (Cloudflare Worker & GAS)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - scripts/cf_worker_tg_bot.js
+      - scripts/gas_article_intake.gs
+      - .github/workflows/deploy-bot.yml
+  workflow_dispatch:
+    inputs:
+      target:
+        description: What to deploy
+        required: true
+        type: choice
+        default: all
+        options:
+          - all
+          - worker
+          - gas
+
+permissions:
+  contents: read
+
+jobs:
+  deploy-worker:
+    name: Deploy Cloudflare Worker
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Check if Cloudflare Worker deploy is needed
+        id: check
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TARGET="${{ inputs.target }}"
+            if [ "$TARGET" = "all" ] || [ "$TARGET" = "worker" ]; then
+              echo "should_deploy=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "should_deploy=false" >> "$GITHUB_OUTPUT"
+            fi
+            exit 0
+          fi
+
+          if git rev-parse HEAD~1 >/dev/null 2>&1; then
+            CHANGED=$(git diff --name-only HEAD~1 HEAD)
+            if echo "$CHANGED" | grep -qE '^(scripts/cf_worker_tg_bot\.js|\.github/workflows/deploy-bot\.yml)$'; then
+              echo "should_deploy=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "should_deploy=false" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "should_deploy=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check Cloudflare secret
+        id: secret_check
+        if: steps.check.outputs.should_deploy == 'true'
+        shell: bash
+        run: |
+          if [ -z "${CLOUDFLARE_API_TOKEN}" ]; then
+            echo "::warning::CLOUDFLARE_API_TOKEN secret is not set. Skipping Cloudflare Worker deploy."
+            echo "has_secret=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_secret=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Node.js 22
+        if: steps.check.outputs.should_deploy == 'true' && steps.secret_check.outputs.has_secret == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Deploy Worker via Wrangler
+        if: steps.check.outputs.should_deploy == 'true' && steps.secret_check.outputs.has_secret == 'true'
+        shell: bash
+        run: |
+          cat <<'EOF' > wrangler.toml
+          name = "ato-tg-bot"
+          main = "scripts/cf_worker_tg_bot.js"
+          compatibility_date = "2026-12-01"
+          keep_vars = true
+          EOF
+          trap 'rm -f wrangler.toml' EXIT
+          npx --yes wrangler deploy
+
+  deploy-gas:
+    name: Deploy Google Apps Script
+    runs-on: ubuntu-latest
+    env:
+      CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Check if GAS deploy is needed
+        id: check
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TARGET="${{ inputs.target }}"
+            if [ "$TARGET" = "all" ] || [ "$TARGET" = "gas" ]; then
+              echo "should_deploy=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "should_deploy=false" >> "$GITHUB_OUTPUT"
+            fi
+            exit 0
+          fi
+
+          if git rev-parse HEAD~1 >/dev/null 2>&1; then
+            CHANGED=$(git diff --name-only HEAD~1 HEAD)
+            if echo "$CHANGED" | grep -qE '^(scripts/gas_article_intake\.gs|\.github/workflows/deploy-bot\.yml)$'; then
+              echo "should_deploy=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "should_deploy=false" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "should_deploy=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check CLASPRC_JSON secret
+        id: secret_check
+        if: steps.check.outputs.should_deploy == 'true'
+        shell: bash
+        run: |
+          if [ -z "${CLASPRC_JSON}" ]; then
+            echo "::warning::CLASPRC_JSON secret is not set. Skipping Google Apps Script deploy."
+            echo "has_secret=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_secret=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Node.js 22
+        if: steps.check.outputs.should_deploy == 'true' && steps.secret_check.outputs.has_secret == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Deploy GAS via clasp
+        if: steps.check.outputs.should_deploy == 'true' && steps.secret_check.outputs.has_secret == 'true'
+        shell: bash
+        run: |
+          printf '%s' "$CLASPRC_JSON" > "$HOME/.clasprc.json"
+          chmod 600 "$HOME/.clasprc.json"
+
+          TMP_DIR=$(mktemp -d)
+          trap 'rm -rf "$TMP_DIR" "$HOME/.clasprc.json"' EXIT
+
+          cp scripts/gas_article_intake.gs "$TMP_DIR/gas_article_intake.gs"
+
+          python3 - "$TMP_DIR" <<'PYEOF'
+          import json, os, sys
+
+          tmp_dir = sys.argv[1]
+
+          appsscript = {
+              "timeZone": "Europe/Moscow",
+              "exceptionLogging": "STACKDRIVER",
+              "runtimeVersion": "V8",
+              "webapp": {
+                  "executeAs": "USER_DEPLOYING",
+                  "access": "ANYONE_ANONYMOUS",
+              },
+          }
+
+          clasp_config = {
+              "scriptId": "1SQu2lV_hN6Uv5jY4Qm0Ocd2-grQ42qw5iW18r3BeM5DrgIEuBcMvPwtR",
+              "rootDir": tmp_dir,
+          }
+
+          with open(os.path.join(tmp_dir, "appsscript.json"), "w", encoding="utf-8") as f:
+              json.dump(appsscript, f, indent=2, ensure_ascii=False)
+              f.write("\n")
+
+          with open(os.path.join(tmp_dir, ".clasp.json"), "w", encoding="utf-8") as f:
+              json.dump(clasp_config, f, indent=2, ensure_ascii=False)
+              f.write("\n")
+          PYEOF
+
+          cd "$TMP_DIR"
+          npx --yes @google/clasp push --force
+          npx --yes @google/clasp deploy -i AKfycbwAkT9ng3HqWl3BEUCUwbYcWH_XHs_wsAClEdJ5bj9Fr2kundsod5f17oRM7JYQpKcr -d "auto deploy"
