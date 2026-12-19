@@ -1,5 +1,5 @@
 # КОНТЕКСТ 4 • БОТ, ПРОМПТЫ И GITHUB ACTIONS (АТО • תשפ״ז)
-_Автоматически собрано из ветки `main`: 2026-12-18 10:58 UTC_
+_Автоматически собрано из ветки `main`: 2026-12-19 17:06 UTC_
 
 ---
 
@@ -1298,7 +1298,7 @@ def plan_visuals_with_gemini(
 2. В `chabadpedia_en_queries` дай 3 точных запроса НА АНГЛИЙСКОМ для Chabadpedia (например: "Hey Teves", "5 Tevet", "Didan Notzach", "770", "Chabad Library", "Farbrengen").
 3. В `rebbedrive_queries` дай 3 коротких запроса НА АНГЛИЙСКОМ (1–3 слова) для RebbeDrive, JEM Living Archive и Chabad.org. Используй ашкеназскую транслитерацию дат и терминов Хабада: "Hey Teves", "Hei Teves", "Didan Notzach", "Seforim", "Yud Tes Kislev", "Farbrengen", "770", "Dollars", "Frierdiker Rebbe".
 4. В `wikimedia_queries` дай 2 запроса НА АНГЛИЙСКОМ для исторических мест, городов, старинных книг и свитков.
-5. В `stock_queries` дай 2 предметных атмосферных запроса НА АНГЛИЙСКОМ без абстракций (пример: "open antique book on wooden table", "old jewish library shelves warm light", "shabbat candles glowing dark"). НЕ составляй запросы, ведущие на каталожные/магазинные фото книг на белом фоне; разнообразь темы слотов — не дублируй общие портреты Ребе или фарбренгены в каждом слоте, подбирай конкретные места, книги и сцены учёбы.
+5. В `stock_queries` дай 2 строго предметных запроса НА АНГЛИЙСКОМ без абстракций и БЕЗ случайных городских сцен (пример: "open antique book on wooden table", "old jewish library shelves warm light", "hebrew manuscript wooden desk", "shabbat candles glowing dark"). СТРОГО ЗАПРЕЩЕНО составлять запросы, которые ведут на современные уличные фото, прохожих/пешеходов, машины, перекрёстки, витрины, случайные городские фасады или каталожные фото книг на белом фоне. Если статья касается галахи, псак-дина или Мошиаха (например, «псак-дин о Мошиахе»), подбирай запросы про старинные книги, рукописи, Рамбам/Шулхан Арух, учебные столы ешивы, 770 и архивные кадры изучения Торы. Разнообразь темы слотов — не дублируй общие портреты Ребе или фарбренгены в каждом слоте, подбирай конкретные места, книги и сцены учёбы.
 6. В `bank_keywords` пиши 1–2 русских ключевых слова только по узкой теме слота (не пиши общее слово "Ребе", если статья не о конкретном файле из списка).
 7. Подготовь ровно {slot_count} визуальных слота в тексте.
 
@@ -1337,6 +1337,74 @@ def plan_visuals_with_gemini(
         parts.append({"text": f"\n\nТЕКСТ / ОПИСАНИЕ СТАТЬИ:\n{text_content}"})
 
     return call_gemini(parts, temperature=0.3, timeout=180)
+
+
+
+# ================= СПЕЦИАЛЬНЫЙ РЕЖИМ ОБЛОЖКИ: ТОЛЬКО ФОТО ЛЮБАВИЧСКОГО РЕБЕ =================
+_REBBE_COVER_THEMES = [
+    ("farbrengen", "התוועדות הרבי מליובאוויטש", "Lubavitcher Rebbe farbrengen", "Rebbe farbrengen"),
+    ("speaking", "הרבי מליובאוויטש מדבר", "Lubavitcher Rebbe Menachem Mendel Schneerson speaking", "Rebbe speaking"),
+    ("reading", "הרבי מליובאוויטש קורא מכתב", "Lubavitcher Rebbe reading letters book", "Rebbe study"),
+    ("770", "הרבי מליובאוויטש 770", "Lubavitcher Rebbe 770", "Rebbe 770"),
+    ("smiling", "הרבי מליובאוויטש מחייך", "Lubavitcher Rebbe smiling portrait", "Rebbe smiling"),
+    ("blessing", "הרבי מליובאוויטש ברכה", "Lubavitcher Rebbe blessing dollars", "Rebbe dollars"),
+    ("study", "הרבי מליובאוויטש לומד", "Lubavitcher Rebbe Menachem Mendel Schneerson study", "Rebbe seforim"),
+]
+
+
+def _is_cover_only_mode(rubric: str = "", photo_count: int = 4, cover_only: bool | None = None) -> bool:
+    if cover_only is True:
+        return True
+    if cover_only is False:
+        return False
+    env_flag = os.environ.get("COVER_ONLY", "").strip().lower()
+    if env_flag in ("1", "true", "yes"):
+        return True
+    rub_low = (rubric or "").lower()
+    if "обложк" in rub_low or "cover" in rub_low:
+        return True
+    return photo_count == 1
+
+
+def build_rebbe_cover_plan(title: str = "", rubric: str = "", occasion: str = "") -> dict:
+    """Формирует план поиска строго подлинных фотографий Любавичского Ребе с вариативностью под тему."""
+    import hashlib
+
+    seed_text = f"{title}|{rubric}|{occasion}".strip().lower()
+    idx = int(hashlib.sha256(seed_text.encode("utf-8")).hexdigest(), 16) % len(_REBBE_COVER_THEMES)
+
+    # Берём 3 разных темы/ракурса, чтобы обложки разных постов не повторяли один и тот же кадр
+    chosen = [
+        _REBBE_COVER_THEMES[idx],
+        _REBBE_COVER_THEMES[(idx + 2) % len(_REBBE_COVER_THEMES)],
+        _REBBE_COVER_THEMES[(idx + 4) % len(_REBBE_COVER_THEMES)],
+    ]
+    slots = []
+    for slot_id, (theme_key, he_q, en_q, rd_q) in enumerate(chosen, 1):
+        slots.append(
+            {
+                "id": slot_id,
+                "placement_ru": f"Портретная обложка Telegram (Любавичский Ребе, {theme_key})",
+                "caption_ru": "Любавичский Ребе",
+                "bank_row_ids": [],
+                "bank_keywords": ["ребе", "фото ребе"],
+                "chabadpedia_he_queries": [he_q, "הרבי מליובאוויטש"],
+                "chabadpedia_en_queries": [en_q, "Lubavitcher Rebbe"],
+                "rebbedrive_queries": [rd_q, "Rebbe 770", "Lubavitcher Rebbe"],
+                "wikimedia_queries": ["Menachem Mendel Schneerson Lubavitcher Rebbe"],
+                "stock_queries": [],
+            }
+        )
+    return {
+        "summary": (
+            f"Подбор строго подлинной фотографии Любавичского Ребе (Менахема-Мендла Шнеерсона) "
+            f"для вертикального слота обложки Telegram-поста «{title or occasion or 'АТО'}»."
+        ),
+        "article_type": "historical",
+        "abstract_note": "",
+        "cover_only": True,
+        "slots": slots,
+    }
 
 
 # ================= ШАГ 2: ПОИСК КАНДИДАТОВ ПО ИСТОЧНИКАМ =================
@@ -2148,9 +2216,11 @@ def curate_candidates_with_vision(
     plan: dict,
     candidates: list[dict],
     photo_count: int,
+    cover_only: bool = False,
 ) -> list[dict]:
     if not candidates:
         return []
+    is_cover = bool(cover_only or plan.get("cover_only"))
 
     slots_desc = json.dumps(plan.get("slots", []), ensure_ascii=False, indent=2)
     intro_prompt = f"""Ты — строгий главный бильд-редактор хасидского журнала ешивы «Кунтрес Тмимим» (АТО • Москва, Хабад).
@@ -2174,9 +2244,10 @@ def curate_candidates_with_vision(
 3. Современные студийные/магазинные вырезки и предметные фото книг на однотонном белом или студийном фоне (например, ряд томов «Мишне Тора» на белом фоне) — ОТКЛОНЯЙ. Выбирай живые архивные снимки, старинные титульные листы, раскрытые книги на столе, полки библиотеки или сцены учёбы.
 4. Водяные знаки коммерческих стоков (Shutterstock, Getty, iStock, Alamy, Depositphotos) или крупный текст по центру кадра (маленькая угловая отметка «JEM» или «RebbeDrive» в углу допустима).
 5. Размытые кадры, обрезанные лица/головы, искажённый ивритский текст.
+6. ЖЁСТКИЙ ШТРАФ И ОТБРОС (score <= 3 или вообще не включай в `selected`): случайные современные уличные фотографии, прохожие/пешеходы, автомобили, припаркованные машины, дорожный трафик, современные перекрёстки, случайные вывески/магазины и проходные городские сцены, не имеющие ПРЯМОГО отношения к теме статьи. Например, к статье о «псак-дин о Мошиахе» или галахическом постановлении должны подбираться книги, рукописи, Рамбам/Шулхан Арух, учебные столы, 770 и архивные кадры изучения Торы — а НЕ случайные современные улицы или прохожие.
 
 ЗАДАЧА:
-Отобрать до {photo_count} РАЗНООБРАЗНЫХ, реально подходящих живых фотографий (фарбренгены, 770, библиотеки сфарим, портреты Ребе, хасидские события, сцены учёбы) с честными подписями по фактам изображения.
+Отобрать до {photo_count} РАЗНООБРАЗНЫХ, строго релевантных живых фотографий (книги/сфарим, рукописи, учебные столы, 770, фарбренгены, портреты Ребе, архивные кадры изучения Торы и хасидские события) с честными подписями по фактам изображения. Если кандидат лишь косвенно напоминает тему (или это случайное современное уличное фото) — НЕ добавляй его в `selected`.
 ВАЖНО ПО РАЗНООБРАЗИЮ: если слот посвящён конкретной теме, книге или историческому месту, снижай оценку (`score`) общим портретам Ребе и однотипным кадрам фарбренгена, чтобы итоговая подборка не повторяла один и тот же тип снимка.
 
 Верни строго JSON:
@@ -2190,6 +2261,38 @@ def curate_candidates_with_vision(
       "placement_ru": "Куда поставить в статье",
       "caption_ru": "Готовая аккуратная журнальная подпись на русском",
       "why_ru": "1 короткое предложение, почему кадр сильный и подходит"
+    }}
+  ],
+  "rejected_summary_ru": "Кратко (1 строка), почему отсеяны остальные"
+}}"""
+
+    if is_cover:
+        intro_prompt = f"""Ты — главный бильд-редактор Telegram-канала сообщества АТО (Томхей Тмимим Москва, Хабад).
+Нужно выбрать ОДНУ (или лучшие до {photo_count}) **строго подлинную фотографию Любавичского Ребе (рабби Менахема-Мендла Шнеерсона)** для вертикального портретного слота квадратной обложки 1200×1200 (рамка 472×856 px, `object-fit: cover`).
+
+ПОСТ: «{title}» (рубрика: {rubric or "Обложка"})
+
+ЖЁСТКИЕ ОБЯЗАТЕЛЬНЫЕ ТРЕБОВАНИЯ:
+1. В кадре ОБЯЗАН быть **сам Любавичский Ребе** — узнаваемый, чёткий, живой снимок (на фарбренгене, за выступлением, за чтением писем/книг, с хасидами, у 770, улыбающийся или дающий благословение).
+2. Предпочитай вертикальные или хорошо кадрируемые снимки с пространством над головой/шляпой Ребе, чтобы при кадрировании в узкий портретный прямоугольник не обрезались шляпа, лоб и лицо.
+3. СТРОГО ОТКЛОНЯЙ (не добавляй в `selected`):
+   - любые фото БЕЗ Любавичского Ребе (других раввинов, случайных людей, толпы без Ребе);
+   - книги/сфарим/рукописи/здания без самого Ребе в кадре;
+   - современные уличные сцены, пешеходов, машины, вывески, товары, мемы, коллажи, сканы документов и обложки;
+   - размытые снимки, сильно обрезанные лица или крупные водяные знаки коммерческих стоков по центру (маленькая пометка JEM / RebbeDrive в углу допустима).
+4. Присваивай высокий `score` (8–10) только самым выразительным, резким, портретно удачным кадрам Ребе.
+
+Верни строго JSON:
+{{
+  "selected": [
+    {{
+      "candidate_num": 1,
+      "slot_id": 1,
+      "score": 9,
+      "visual_type": "portrait_rebbe",
+      "placement_ru": "Обложка Telegram",
+      "caption_ru": "Любавичский Ребе",
+      "why_ru": "1 короткое предложение, почему этот кадр Ребе идеально подходит на обложку"
     }}
   ],
   "rejected_summary_ru": "Кратко (1 строка), почему отсеяны остальные"
@@ -2246,8 +2349,12 @@ def curate_candidates_with_vision(
                 continue
             used_local.add(c_num)
             base = dict(loaded_map[c_num])
-            base["score"] = int(sel.get("score") or 8)
-            base["visual_type"] = (sel.get("visual_type") or "").strip().lower()
+            score_val = int(sel.get("score") or 0)
+            vtype_val = (sel.get("visual_type") or "").strip().lower()
+            if score_val < 5 or vtype_val in ("rejected", "irrelevant", "street_unrelated"):
+                continue
+            base["score"] = score_val
+            base["visual_type"] = vtype_val
             base["placement_ru"] = sel.get("placement_ru") or "По смыслу в тексте"
             base["caption_ru"] = sel.get("caption_ru") or base["title"]
             base["why_ru"] = sel.get("why_ru") or ""
@@ -2265,7 +2372,7 @@ def curate_candidates_with_vision(
     type_counts: dict[str, int] = {}
     for cand in picks:
         vtype = cand.get("visual_type") or ""
-        if vtype in ("portrait_rebbe", "farbrengen"):
+        if not is_cover and vtype in ("portrait_rebbe", "farbrengen"):
             slot_info = slot_lookup.get(cand.get("slot_id"), {})
             slot_text = (
                 f"{slot_info.get('placement_ru', '')} {cand.get('placement_ru', '')}"
@@ -2293,11 +2400,25 @@ def find_best_photos_for_article(
     source_input: str = "",
     rubric: str = "",
     photo_count: int = 4,
+    cover_only: bool | None = None,
 ) -> tuple[dict, list[dict], str]:
+    is_cover = _is_cover_only_mode(rubric=rubric, photo_count=photo_count, cover_only=cover_only)
+    bank_rows = load_photo_bank_rows()
+
+    if is_cover:
+        source_label = "архивы фото Любавичского Ребе (Chabadpedia + RebbeDrive + JEM + Медиатека АТО)"
+        print("Режим обложки Telegram: поиск строго подлинных фотографий Любавичского Ребе...")
+        plan = build_rebbe_cover_plan(title=title, rubric=rubric)
+        candidates = collect_candidates(plan, bank_rows=bank_rows, photo_count=max(photo_count, 3))
+        print(f"Найдено уникальных кандидатов с Ребе: {len(candidates)}")
+        picks = curate_candidates_with_vision(
+            title, rubric, plan, candidates, photo_count=photo_count, cover_only=True
+        )
+        print(f"Одобрено обложечных фото Ребе: {len(picks)}")
+        return plan, picks, source_label
+
     text_content, pdf_bytes, source_label = load_article_input(source_input)
     print(f"Источник статьи: {source_label}")
-
-    bank_rows = load_photo_bank_rows()
 
     print("1/3. Gemini составляет визуальный план статьи (Chabadpedia + RebbeDrive + JEM + Медиатека АТО)...")
     plan = plan_visuals_with_gemini(title, rubric, text_content, pdf_bytes, photo_count, bank_rows=bank_rows)
@@ -2307,10 +2428,29 @@ def find_best_photos_for_article(
     print(f"Найдено уникальных кандидатов для проверки: {len(candidates)}")
 
     print("3/3. Gemini Vision проверяет кандидатов по редакционному фильтру...")
-    picks = curate_candidates_with_vision(title, rubric, plan, candidates, photo_count)
+    picks = curate_candidates_with_vision(title, rubric, plan, candidates, photo_count, cover_only=False)
     print(f"Одобрено фотографий: {len(picks)}")
 
     return plan, picks, source_label
+
+
+def find_best_rebbe_cover_photo(
+    title: str,
+    rubric: str = "Обложка",
+    occasion: str = "",
+    exclude_urls: set[str] | None = None,
+) -> dict | None:
+    """Подбирает одну подлинную фотографию Любавичского Ребе для обложки Telegram-поста."""
+    bank_rows = load_photo_bank_rows()
+    plan = build_rebbe_cover_plan(title=title, rubric=rubric, occasion=occasion)
+    candidates = collect_candidates(plan, bank_rows=bank_rows, photo_count=4)
+    if exclude_urls:
+        candidates = [
+            c for c in candidates
+            if c.get("full_url") not in exclude_urls and c.get("thumb_url") not in exclude_urls
+        ]
+    picks = curate_candidates_with_vision(title, rubric, plan, candidates, photo_count=3, cover_only=True)
+    return picks[0] if picks else None
 
 
 # ================= ОТПРАВКА В ЗАКРЫТЫЙ КАНАЛ РЕДАКЦИИ TELEGRAM =================
