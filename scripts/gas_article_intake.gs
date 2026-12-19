@@ -1,7 +1,14 @@
 /**
- * АТО БОТ (v6.3) — мгновенный Telegram webhook в Google Apps Script (<1 сек).
+ * АТО БОТ (v6.4) — мгновенный Telegram webhook в Google Apps Script (<1 сек).
  *
- * Новое в v6.3:
+ * Новое в v6.4:
+ * - Пошаговый мастер «📣 Сделать пост» (/post) для ролей admin и smm (без ручных хэштегов):
+ *   выбор типа (site_update / news / new_issue / spoiler) → 1 короткое сообщение → карточка предпросмотра
+ *   с авто-хэштегом → «🚀 Запустить черновик» (workflow_dispatch tg-drafts.yml), «✏️ Изменить текст» или «❌ Отмена».
+ * - Состояние мастера хранится в CacheService (TTL 15 минут) с аккуратной обработкой /cancel, отсутствующего токена и ошибок inputs.
+ * - Обновлена справка /help для ролей admin и smm.
+ *
+ * Возможности v6.3 (полностью сохранены):
  * - Новая папка «корректура (чужие статьи)» (1m-9A4ubN_3GEHolFmvPELjk8BJrvpzum):
  *   выбор папки при /article («редакция спарка» vs «корректура (чужие статьи)»),
  *   /apply_fixes («✅ Применить правки») для замены (было → стало) / (было -> стало) в Google Docs,
@@ -17,7 +24,7 @@
  * - Голосовые сообщения (voice): сохранение аудио в Drive + расшифровка в Google Doc при наличии GEMINI_API_KEY
  */
 
-const APP_VERSION = 'v6.3';
+const APP_VERSION = 'v6.4';
 const OWNER_USER_ID = '8799770197';
 
 const DEFAULT_SPARK_FOLDER_ID = '1amwwzEks1r-hGhilJGrK2VIg5Na0ZExw';     // редакция спарка
@@ -90,6 +97,44 @@ const STATUS_BY_CODE = {
 
 const PENDING_TTL_SECONDS = 1800;       // 30 минут
 const ARTICLE_BUF_TTL_SECONDS = 1800;   // 30 минут
+const POST_WIZARD_TTL_SECONDS = 900;    // 15 минут (мастер постов SMM)
+
+const POST_WIZARD_TYPES = {
+  site_update: {
+    mode: 'site_update',
+    label: '✨ Обновление сайта',
+    shortLabel: 'обновление сайта',
+    hashtag: '#обновление_сайта',
+    hint: 'Напишите в 1 коротком сообщении: что добавили на сайт, зачем это открыть и ссылку (если есть).',
+    example: 'Пример: Добавили квиз по недельной главе Ваигаш и 5 новых нигуним — https://igud-talmidei-haeshivot-moscow.github.io/ato-site/',
+  },
+  news: {
+    mode: 'news',
+    label: '📰 Новости ешивы',
+    shortLabel: 'новости ешивы',
+    hashtag: '#новости',
+    hint: 'Напишите в 1 коротком сообщении: что произошло в ешиве, дату/повод и главные детали (или ссылку).',
+    example: 'Пример: 19 Кислева прошёл фарбренген в ешиве, было 60 учеников и гости из других городов.',
+  },
+  new_issue: {
+    mode: 'new_issue',
+    label: '📖 Новый выпуск',
+    shortLabel: 'новый выпуск',
+    hashtag: '#новый_выпуск',
+    hint: 'Напишите в 1 коротком сообщении: месяц/номер выпуска, главную тему и ссылку (если уже есть).',
+    example: 'Пример: Выпуск за месяц Тевет: главная тема — Асара бе-Тевет, статьи о тшуве и нигун месяца.',
+  },
+  spoiler: {
+    mode: 'spoiler',
+    label: '👀 Спойлер',
+    shortLabel: 'спойлер',
+    hashtag: '#спойлер',
+    hint: 'Напишите в 1 коротком сообщении: на что намекаем и когда ждать анонс.',
+    example: 'Пример: Скоро покажем новый раздел на сайте и свежий выпуск — анонс в этот четверг.',
+  },
+};
+
+const POST_WIZARD_ORDER = ['site_update', 'news', 'new_issue', 'spoiler'];
 const DEDUP_TTL_SECONDS = 10800;        // 3 часа
 const UPDATE_DEDUP_TTL_SECONDS = 3600;  // 1 час
 const ALLOWLIST_CACHE_TTL_SECONDS = 60; // 60 сек
@@ -724,6 +769,46 @@ function setPendingAction_(userKey, action) {
 
 function getPendingAction_(userKey) {
   return CacheService.getScriptCache().get('tg_pend_' + String(userKey)) || '';
+}
+
+function getPostWizardKey_(userKey) {
+  return 'tg_post_wiz_' + String(userKey);
+}
+
+function setPostWizardState_(userKey, state) {
+  const cache = CacheService.getScriptCache();
+  const key = getPostWizardKey_(userKey);
+  if (!state) {
+    cache.remove(key);
+    return;
+  }
+  const payload = Object.assign({ ts: Date.now() }, state);
+  cache.put(key, JSON.stringify(payload), POST_WIZARD_TTL_SECONDS);
+}
+
+function getPostWizardState_(userKey) {
+  const raw = CacheService.getScriptCache().get(getPostWizardKey_(userKey));
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return (parsed && typeof parsed === 'object') ? parsed : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function clearPostWizardState_(userKey) {
+  CacheService.getScriptCache().remove(getPostWizardKey_(userKey));
+}
+
+function logPostWizardEvent_(entry) {
+  try {
+    const props = PropertiesService.getScriptProperties();
+    const record = Object.assign({ at: new Date().toISOString() }, entry || {});
+    props.setProperty('LAST_POST_WIZARD_LOG', JSON.stringify(record).slice(0, 1500));
+  } catch (e) {
+    console.warn('logPostWizardEvent_ error:', e);
+  }
 }
 
 function setArticleDest_(userKey, dest) {
@@ -1538,10 +1623,32 @@ function buildSavedArticleKeyboard_(fileId, isLayout, role) {
 function buildPostMenuKeyboard_() {
   return {
     inline_keyboard: [
-      [{ text: '📰 Пост к статье', callback_data: 'post:article' }],
-      [{ text: '📅 Пост к дате', callback_data: 'post:date' }],
-      [{ text: '🚀 Обновление сайта', callback_data: 'post:site_update' }],
-      [{ text: '⬅️ Назад в меню', callback_data: 'menu:home' }],
+      [{ text: '✨ Обновление сайта', callback_data: 'post:type:site_update' }],
+      [{ text: '📰 Новости ешивы', callback_data: 'post:type:news' }],
+      [{ text: '📖 Новый выпуск', callback_data: 'post:type:new_issue' }],
+      [{ text: '👀 Спойлер', callback_data: 'post:type:spoiler' }],
+      [{ text: '❌ Отмена', callback_data: 'post:cancel' }],
+    ],
+  };
+}
+
+function buildPostInputKeyboard_() {
+  return {
+    inline_keyboard: [
+      [{ text: '↩️ Выбрать другой тип', callback_data: 'menu:post' }],
+      [{ text: '❌ Отмена', callback_data: 'post:cancel' }],
+    ],
+  };
+}
+
+function buildPostPreviewKeyboard_() {
+  return {
+    inline_keyboard: [
+      [{ text: '🚀 Запустить черновик', callback_data: 'post:launch' }],
+      [
+        { text: '✏️ Изменить текст', callback_data: 'post:edit' },
+        { text: '❌ Отмена', callback_data: 'post:cancel' },
+      ],
     ],
   };
 }
@@ -1796,16 +1903,74 @@ function handleCallbackQuery_(cb, cfg) {
 
   if (rawData.indexOf('post:') === 0) {
     if (!canUseAction_(role, 'post')) {
+      setDebugBranch_('cb_denied_role');
       tgAnswerCallback_(cfg, cb.id, 'Нет доступа для вашей роли');
       return;
     }
+    const sub = rawData.slice(5);
+    setDebugBranch_('cb_post_' + sub.replace(/:/g, '_'));
+    if (sub === 'cancel') {
+      tgAnswerCallback_(cfg, cb.id, 'Отменено');
+      clearPostWizardState_(userKey);
+      setPendingAction_(userKey, '');
+      tgSendMessage_(cfg, chatId, 'Создание поста отменено.', msg.message_id, buildMenuInlineKeyboard_(role));
+      return;
+    }
+    if (sub.indexOf('type:') === 0) {
+      const mode = sub.slice('type:'.length);
+      if (POST_WIZARD_TYPES[mode]) {
+        tgAnswerCallback_(cfg, cb.id, POST_WIZARD_TYPES[mode].label);
+        setPostWizardState_(userKey, { step: 'await_text', mode: mode, text: '' });
+        setPendingAction_(userKey, 'post_wizard_text');
+        sendPostPrompt_(cfg, chatId, msg.message_id, mode);
+        return;
+      }
+    }
+    if (sub === 'edit') {
+      const wiz = getPostWizardState_(userKey);
+      if (!wiz || !wiz.mode || !POST_WIZARD_TYPES[wiz.mode]) {
+        tgAnswerCallback_(cfg, cb.id, 'Сессия истекла');
+        clearPostWizardState_(userKey);
+        setPendingAction_(userKey, '');
+        sendPostMenu_(cfg, chatId, msg.message_id);
+        return;
+      }
+      tgAnswerCallback_(cfg, cb.id, 'Введите новый текст');
+      setPostWizardState_(userKey, { step: 'await_text', mode: wiz.mode, text: '' });
+      setPendingAction_(userKey, 'post_wizard_text');
+      sendPostPrompt_(cfg, chatId, msg.message_id, wiz.mode);
+      return;
+    }
+    if (sub === 'launch') {
+      const wiz = getPostWizardState_(userKey);
+      if (!wiz || !wiz.mode || !POST_WIZARD_TYPES[wiz.mode] || !wiz.text) {
+        tgAnswerCallback_(cfg, cb.id, 'Черновик не найден или истёк');
+        clearPostWizardState_(userKey);
+        setPendingAction_(userKey, '');
+        sendPostMenu_(cfg, chatId, msg.message_id);
+        return;
+      }
+      tgAnswerCallback_(cfg, cb.id, 'Запускаю черновик...');
+      const mode = wiz.mode;
+      const textToSend = wiz.text;
+      clearPostWizardState_(userKey);
+      setPendingAction_(userKey, '');
+      launchPostWizardDraft_(cfg, chatId, msg.message_id, mode, textToSend, role);
+      return;
+    }
+    // Совместимость со старыми кнопками post:article / post:date / post:site_update
     tgAnswerCallback_(cfg, cb.id, '');
-    const mode = rawData.slice(5);
-    setDebugBranch_('cb_post_' + mode);
-    if (mode === 'article' || mode === 'date' || mode === 'site_update') {
-      setPendingAction_(userKey, 'post_' + mode);
-      sendPostPrompt_(cfg, chatId, msg.message_id, mode);
-    } else sendPostMenu_(cfg, chatId, msg.message_id);
+    if (sub === 'article' || sub === 'date' || sub === 'site_update') {
+      if (sub === 'site_update') {
+        setPostWizardState_(userKey, { step: 'await_text', mode: 'site_update', text: '' });
+        setPendingAction_(userKey, 'post_wizard_text');
+      } else {
+        setPendingAction_(userKey, 'post_' + sub);
+      }
+      sendPostPrompt_(cfg, chatId, msg.message_id, sub);
+    } else {
+      sendPostMenu_(cfg, chatId, msg.message_id);
+    }
     return;
   }
 
@@ -1818,6 +1983,7 @@ function handleCallbackQuery_(cb, cfg) {
       return;
     }
     tgAnswerCallback_(cfg, cb.id, '');
+    clearPostWizardState_(userKey);
     setPendingAction_(userKey, '');
     setDebugBranch_('cb_' + action);
     if (action === 'article') {
@@ -1965,6 +2131,7 @@ function handleMessage_(msg, cfg) {
     if (cmd === 'cancel') {
       setDebugBranch_('cmd_cancel');
       clearArticleBuffer_(userKey);
+      clearPostWizardState_(userKey);
       setPendingAction_(userKey, '');
       tgSendMessage_(cfg, chatId, 'Действие отменено.', msgId, buildMenuInlineKeyboard_(role));
       return;
@@ -2087,6 +2254,25 @@ function handleMessage_(msg, cfg) {
     runPhotoDispatch_(cfg, chatId, msgId, text, role);
     return;
   }
+  if (pending === 'post_wizard_text' && canUseAction_(role, 'post')) {
+    const wiz = getPostWizardState_(userKey);
+    if (!wiz || !wiz.mode || !POST_WIZARD_TYPES[wiz.mode]) {
+      clearPostWizardState_(userKey);
+      setPendingAction_(userKey, '');
+      tgSendMessage_(cfg, chatId, '⏳ Время ожидания истекло (15 мин). Выберите тип поста заново:', msgId, buildPostMenuKeyboard_());
+      return;
+    }
+    const cleanText = String(text || '').trim();
+    if (cleanText.length < 3) {
+      tgSendMessage_(cfg, chatId, 'Текст слишком короткий — напишите суть поста в 1 коротком сообщении или нажмите «❌ Отмена».', msgId, buildPostInputKeyboard_());
+      return;
+    }
+    setDebugBranch_('pending_post_wizard_preview');
+    setPostWizardState_(userKey, { step: 'preview', mode: wiz.mode, text: cleanText.slice(0, 1500) });
+    setPendingAction_(userKey, '');
+    sendPostPreview_(cfg, chatId, msgId, wiz.mode, cleanText.slice(0, 1500));
+    return;
+  }
   if (pending === 'post_article' && canUseAction_(role, 'post')) {
     setPendingAction_(userKey, '');
     dispatchTgDrafts_(cfg, chatId, msgId, 'article', text, '', role);
@@ -2158,14 +2344,46 @@ function sendPhotosPrompt_(cfg, chatId, replyToMessageId, role) {
 }
 
 function sendPostMenu_(cfg, chatId, replyToMessageId) {
-  tgSendMessage_(cfg, chatId, '📣 Черновики постов для Telegram (tg-drafts.yml)\nВыберите тип поста:', replyToMessageId, buildPostMenuKeyboard_());
+  const lines = [
+    '📣 Мастер постов АТО',
+    'Выберите тип поста (хэштег подставится автоматически):',
+  ];
+  tgSendMessage_(cfg, chatId, lines.join('\n'), replyToMessageId, buildPostMenuKeyboard_());
 }
 
 function sendPostPrompt_(cfg, chatId, replyToMessageId, mode) {
+  const meta = POST_WIZARD_TYPES[mode];
+  if (meta) {
+    const lines = [
+      meta.label + ' (хэштег: ' + meta.hashtag + ')',
+      meta.hint,
+      '',
+      meta.example,
+      '',
+      'Можно отменить командой /cancel или кнопкой ниже.',
+    ];
+    tgSendMessage_(cfg, chatId, lines.join('\n'), replyToMessageId, buildPostInputKeyboard_());
+    return;
+  }
   const msg = mode === 'article'
     ? '📰 Пришлите название или номер статьи для поста (напр.: 19 Кислева):'
-    : (mode === 'date' ? '📅 Пришлите дату или тему для поста (напр.: 10 Тевета):' : '🚀 Пришлите короткую заметку об обновлении сайта:');
-  tgSendMessage_(cfg, chatId, msg, replyToMessageId, buildPostMenuKeyboard_());
+    : '📅 Пришлите дату или тему для поста (напр.: 10 Тевета):';
+  tgSendMessage_(cfg, chatId, msg, replyToMessageId, buildPostInputKeyboard_());
+}
+
+function sendPostPreview_(cfg, chatId, replyToMessageId, mode, postText) {
+  const meta = POST_WIZARD_TYPES[mode] || { label: mode, hashtag: '' };
+  const lines = [
+    '📝 Предпросмотр черновика',
+    'Тип: ' + meta.label,
+    'Хэштег (подставится сам): ' + meta.hashtag,
+    '',
+    'Текст:',
+    postText,
+    '',
+    'Запустить подготовку черновика?',
+  ];
+  tgSendMessage_(cfg, chatId, lines.join('\n'), replyToMessageId, buildPostPreviewKeyboard_());
 }
 
 function sendChecklist_(cfg, chatId, replyToMessageId, role) {
@@ -2321,8 +2539,11 @@ function sendHelp_(cfg, chatId, replyToMessageId, role) {
   } else if (role === ROLE_SMM) {
     lines = [
       '❓ Как пользоваться ботом (SMM)',
-      '• 📣 Сделать пост (/post) — статья / дата / обновление сайта (напр.: /post site_update добавили квиз)',
-      'Хештеги: #обновление_сайта, #новости, #новый_выпуск, #спойлер',
+      '• 📣 Сделать пост (/post) — пошаговый мастер без ручных хэштегов:',
+      '  1) Выберите тип (Обновление сайта, Новости ешивы, Новый выпуск, Спойлер)',
+      '  2) Пришлите 1 короткое сообщение (суть, дату или ссылку)',
+      '  3) Проверьте карточку предпросмотра и нажмите «🚀 Запустить черновик»',
+      '  Старые хэштеги (#обновление_сайта, #новости, #новый_выпуск, #спойлер) при желании тоже продолжают работать.',
       '• ℹ️ Статус (/status) — ваш Telegram ID и роль.',
     ];
   } else if (role === ROLE_EDITOR) {
@@ -2337,6 +2558,7 @@ function sendHelp_(cfg, chatId, replyToMessageId, role) {
     lines = [
       '❓ Как пользоваться ботом (Администратор)',
       'Полный доступ: статьи, голосовые, корректура (/apply_fixes, /proofread), фото (/photos), посты (/post), очередь (/queue), план (/plan), чеклист (/checklist), задачи (/newtask), дедлайны (/digest) и доступ (/allow).',
+      '📣 Мастер постов (/post): выбор типа → 1 короткое сообщение → предпросмотр с авто-хэштегом → запуск черновика (старые хэштеги и /post <режим> <текст> тоже работают).',
       'Примеры: /allow 123456789 editor Имя · /allow @user author Имя · /allow @user smm Имя',
     ];
   }
@@ -2560,27 +2782,70 @@ function runPhotoDispatch_(cfg, chatId, msgId, rawArgs, role) {
 
 function handlePostCommand_(cfg, chatId, msgId, _userKey, args, role) {
   if (!args) { sendPostMenu_(cfg, chatId, msgId); return; }
-  const m = args.match(/^(article|date|site_update)(?:\s+([\s\S]*))?$/i);
+  const m = args.match(/^(article|date|site_update|news|new_issue|spoiler)(?:\s+([\s\S]*))?$/i);
   if (!m) { sendPostMenu_(cfg, chatId, msgId); return; }
   const mode = m[1].toLowerCase();
   const rest = (m[2] || '').trim();
-  dispatchTgDrafts_(cfg, chatId, msgId, mode, mode === 'site_update' ? '' : rest, mode === 'site_update' ? rest : '', role);
+  if (POST_WIZARD_TYPES[mode]) {
+    if (!rest) {
+      setPostWizardState_(_userKey, { step: 'await_text', mode: mode, text: '' });
+      setPendingAction_(_userKey, 'post_wizard_text');
+      sendPostPrompt_(cfg, chatId, msgId, mode);
+      return;
+    }
+    launchPostWizardDraft_(cfg, chatId, msgId, mode, rest, role);
+    return;
+  }
+  dispatchTgDrafts_(cfg, chatId, msgId, mode, rest, '', role);
 }
 
-function dispatchTgDrafts_(cfg, chatId, msgId, postMode, articleQuery, updateNotes, role) {
-  const labels = { article: 'пост к статье', date: 'пост к дате', site_update: 'анонс обновления сайта' };
-  dispatchGithubWorkflow_(cfg, chatId, msgId, TG_DRAFTS_WORKFLOW, {
+function launchPostWizardDraft_(cfg, chatId, msgId, mode, rawText, role) {
+  const meta = POST_WIZARD_TYPES[mode];
+  const label = meta ? meta.shortLabel : mode;
+  const hashtag = meta ? meta.hashtag : '';
+  const cleanText = String(rawText || '').trim();
+  const notesWithTag = hashtag && cleanText.indexOf(hashtag) === -1
+    ? (cleanText + '\n' + hashtag)
+    : cleanText;
+  logPostWizardEvent_({ mode: mode, hashtag: hashtag, len: cleanText.length, role: role, status: 'dispatching' });
+  dispatchTgDrafts_(cfg, chatId, msgId, mode, '', notesWithTag, role, label);
+}
+
+function dispatchTgDrafts_(cfg, chatId, msgId, postMode, articleQuery, updateNotes, role, labelOverride) {
+  const labels = {
+    article: 'пост к статье',
+    date: 'пост к дате',
+    site_update: 'обновление сайта',
+    news: 'новости ешивы',
+    new_issue: 'новый выпуск',
+    spoiler: 'спойлер',
+  };
+  const label = labelOverride || labels[postMode] || postMode;
+  const preview = articleQuery || updateNotes;
+  const shortPreview = preview.length > 140 ? (preview.slice(0, 139) + '…') : preview;
+  const ok = dispatchGithubWorkflow_(cfg, chatId, msgId, TG_DRAFTS_WORKFLOW, {
     post_mode: postMode || 'auto',
     article_query: articleQuery || '',
     update_notes: updateNotes || '',
     force_resend: 'false',
-  }, '📣 Запустил черновик (' + (labels[postMode] || postMode) + ')' + (articleQuery || updateNotes ? ': «' + (articleQuery || updateNotes) + '»' : '') + '.', role);
+  }, '📣 Запустил черновик (' + label + ')' + (shortPreview ? ': «' + shortPreview + '»' : '') + '.', role);
+  if (ok === false && (postMode === 'news' || postMode === 'new_issue' || postMode === 'spoiler')) {
+    logPostWizardEvent_({ mode: postMode, role: role, status: 'dispatch_failed' });
+  } else if (ok === true) {
+    logPostWizardEvent_({ mode: postMode, role: role, status: 'dispatched' });
+  }
 }
 
 function dispatchGithubWorkflow_(cfg, chatId, msgId, workflowFile, inputs, successPrefix, role) {
   if (!cfg.ghToken) {
-    tgSendMessage_(cfg, chatId, 'Не задан GITHUB_SYNC_PAT в Script Properties.', msgId, buildMenuInlineKeyboard_(role));
-    return;
+    tgSendMessage_(
+      cfg,
+      chatId,
+      '⚠️ Не задан GITHUB_SYNC_PAT в Script Properties (Настройки проекта → Свойства скрипта).\nДобавьте токен с правом Actions: Read and write, и кнопка заработает.',
+      msgId,
+      buildMenuInlineKeyboard_(role)
+    );
+    return false;
   }
   const endpoint = 'https://api.github.com/repos/' + cfg.repo + '/actions/workflows/' + workflowFile + '/dispatches';
   try {
@@ -2599,11 +2864,35 @@ function dispatchGithubWorkflow_(cfg, chatId, msgId, workflowFile, inputs, succe
     const actionsUrl = 'https://github.com/' + cfg.repo + '/actions/workflows/' + workflowFile;
     if (code === 204 || (code >= 200 && code < 300)) {
       tgSendMessage_(cfg, chatId, successPrefix + '\nСтатус: ' + actionsUrl, msgId, buildMenuInlineKeyboard_(role));
-      return;
+      return true;
     }
-    tgSendMessage_(cfg, chatId, 'Не удалось запустить ' + workflowFile + ' (HTTP ' + code + ').', msgId, buildMenuInlineKeyboard_(role));
+    let ghMsg = '';
+    try {
+      const bodyText = resp.getContentText() || '';
+      const parsed = bodyText ? JSON.parse(bodyText) : null;
+      ghMsg = parsed && parsed.message ? String(parsed.message) : bodyText.slice(0, 200);
+    } catch (e) {
+      ghMsg = '';
+    }
+    let hint = '';
+    if (code === 422) {
+      hint = '\nПодсказка: проверьте входные параметры (inputs / post_mode) в .github/workflows/' + workflowFile + '.';
+    } else if (code === 401 || code === 403) {
+      hint = '\nПодсказка: проверьте права GITHUB_SYNC_PAT (Actions: Read and write).';
+    } else if (code === 404) {
+      hint = '\nПодсказка: убедитесь, что файл .github/workflows/' + workflowFile + ' существует в ветке main.';
+    }
+    tgSendMessage_(
+      cfg,
+      chatId,
+      'Не удалось запустить ' + workflowFile + ' (HTTP ' + code + ').' + (ghMsg ? '\nGitHub: ' + ghMsg : '') + hint,
+      msgId,
+      buildMenuInlineKeyboard_(role)
+    );
+    return false;
   } catch (err) {
     tgSendMessage_(cfg, chatId, 'Ошибка вызова GitHub API: ' + (err && err.message ? err.message : String(err)), msgId, buildMenuInlineKeyboard_(role));
+    return false;
   }
 }
 
