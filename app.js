@@ -9,7 +9,7 @@ const QUIZZES_CSV_URL = "https://docs.google.com/spreadsheets/d/1LfdjFX7AtPS-s8m
 const DONATION_URL = "https://t.me/ATO_Moscow";
 const AUTH_API_URL = (typeof window !== "undefined" && window.ATO_AUTH_API_URL
   ? String(window.ATO_AUTH_API_URL)
-  : "https://ato-tg-bot.YOUR-SUBDOMAIN.workers.dev").trim().replace(/\/+$/, "");
+  : "https://ato-tg-bot.sovkovegor18.workers.dev").trim().replace(/\/+$/, "");
 const TG_LOGIN_BOT_USERNAME = "TG_TOKEN_ATObot";
 // ===========================================================
 
