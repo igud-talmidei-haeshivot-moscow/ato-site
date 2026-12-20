@@ -564,4 +564,10 @@ test('v6.5 UX: PNG-документ не мусорит в журнал, а кн
   env.post(env.cb(USERS.author, 'art:save'));
   assert.match(env.lastText(), /уже сохранён выше/);
   assert.ok(!/Буфер пуст/.test(env.lastText()));
+
+  // Гонка: пользователь нажал «Сохранить текст», пока файл ещё качается
+  env.ctx.setSavingFileFlag_(String(USERS.author.id), true);
+  env.resetCalls();
+  env.post(env.cb(USERS.author, 'art:save'));
+  assert.match(env.lastText(), /сейчас сохраняется на Диск/);
 });

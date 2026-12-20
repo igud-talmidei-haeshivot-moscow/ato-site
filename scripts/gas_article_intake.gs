@@ -2107,7 +2107,7 @@ function buildArticleBufferKeyboard_(dest) {
         { text: (isProof ? '🟢 ' : '⚪ ') + 'Корректура', callback_data: 'art:dest:proofread' },
       ],
       [
-        { text: '✅ Сохранить статью', callback_data: 'art:save' },
+        { text: '✅ Сохранить текст', callback_data: 'art:save' },
         { text: '❌ Отмена', callback_data: 'art:cancel' },
       ],
     ],
@@ -3056,12 +3056,12 @@ function sendArticlePrompt_(cfg, chatId, replyToMessageId, dest) {
     '• ✍️ Редакция спарка — ваш авторский текст',
     '• 🔎 Корректура — чужой текст (проверяем только ошибки)',
     '2) Пришлите что угодно из этого:',
-    '• текст (можно несколькими сообщениями → «✅ Сохранить статью»)',
-    '• файл: PDF, Word (.docx/.doc), .txt',
-    '• фото (можно сразу несколько подряд — после отправки режим останется открытым)',
-    '• голосовое сообщение (аудио сохранится, а при подключённой расшифровке станет текстом)',
+    '• текст (можно несколькими сообщениями → потом нажмите «✅ Сохранить текст»)',
+    '• файл: PDF, Word (.docx/.doc), .txt — сохранится сам сразу после отправки',
+    '• фото — сохранится само (можно сразу несколько подряд)',
+    '• голосовое сообщение — сохранится само (а при подключённой расшифровке станет текстом)',
     '',
-    'Чтобы закрыть режим, нажмите «❌ Отмена».',
+    'Кнопка «✅ Сохранить текст» нужна только для обычного текста. Чтобы закрыть режим — «❌ Отмена».',
   ].join('\n');
   tgSendMessage_(cfg, chatId, txt, replyToMessageId, buildArticleBufferKeyboard_(dest || 'spark'));
 }
@@ -3380,9 +3380,37 @@ function getLastSavedFileNote_(userKey) {
   }
 }
 
+function setSavingFileFlag_(userKey, active) {
+  if (!userKey) return;
+  try {
+    const c = CacheService.getScriptCache();
+    const k = 'tg_saving_' + String(userKey);
+    if (active) c.put(k, '1', 30);
+    else c.remove(k);
+  } catch (e) {}
+}
+
+function isSavingFileFlag_(userKey) {
+  try {
+    return Boolean(CacheService.getScriptCache().get('tg_saving_' + String(userKey)));
+  } catch (e) {
+    return false;
+  }
+}
+
 function flushBufferedArticle_(cfg, chatId, msgId, sender, userKey, role) {
   const parts = getArticleBuffer_(userKey);
   if (!parts.length) {
+    if (isSavingFileFlag_(userKey)) {
+      tgSendMessage_(
+        cfg,
+        chatId,
+        '⏳ Файл или фото сейчас сохраняется на Диск — подождите пару секунд, ссылка придёт сама.',
+        msgId,
+        buildMenuInlineKeyboard_(role)
+      );
+      return;
+    }
     const lastSaved = getLastSavedFileNote_(userKey);
     if (lastSaved) {
       setPendingAction_(userKey, '');
@@ -3395,7 +3423,7 @@ function flushBufferedArticle_(cfg, chatId, msgId, sender, userKey, role) {
       );
       return;
     }
-    tgSendMessage_(cfg, chatId, 'Буфер пуст — сначала пришлите текст статьи.', msgId, buildMenuInlineKeyboard_(role));
+    tgSendMessage_(cfg, chatId, 'Буфер текста пуст — сначала пришлите текст статьи (а файлы, фото и голосовые сохраняются сами).', msgId, buildMenuInlineKeyboard_(role));
     return;
   }
   const ok = saveTextSubmission_(cfg, chatId, msgId, sender, parts.join('\n\n').trim(), role, getArticleDest_(userKey));
@@ -3444,6 +3472,7 @@ function saveTextSubmission_(cfg, chatId, msgId, sender, plainText, role, select
 }
 
 function saveDocumentSubmission_(cfg, chatId, msgId, sender, doc, captionText, role, selectedDest, userKey) {
+  setSavingFileFlag_(userKey, true);
   try {
     const dateStr = formatDateMoscow_();
     const authorDisplay = getDisplayAuthorName_(sender, cfg);
@@ -3479,10 +3508,13 @@ function saveDocumentSubmission_(cfg, chatId, msgId, sender, doc, captionText, r
   } catch (err) {
     tgSendMessage_(cfg, chatId, 'Ошибка сохранения файла: ' + (err && err.message ? err.message : String(err)), msgId, buildMenuInlineKeyboard_(role));
     return false;
+  } finally {
+    setSavingFileFlag_(userKey, false);
   }
 }
 
 function savePhotoSubmission_(cfg, chatId, msgId, sender, photoObj, captionText, role, selectedDest, keepOpen, userKey) {
+  setSavingFileFlag_(userKey, true);
   try {
     const dateStr = formatDateMoscow_();
     const authorDisplay = getDisplayAuthorName_(sender, cfg);
@@ -3513,10 +3545,13 @@ function savePhotoSubmission_(cfg, chatId, msgId, sender, photoObj, captionText,
   } catch (err) {
     tgSendMessage_(cfg, chatId, 'Ошибка сохранения фото: ' + (err && err.message ? err.message : String(err)), msgId, buildMenuInlineKeyboard_(role));
     return false;
+  } finally {
+    setSavingFileFlag_(userKey, false);
   }
 }
 
 function saveVoiceSubmission_(cfg, chatId, msgId, sender, voice, captionText, role, userKey) {
+  setSavingFileFlag_(userKey, true);
   try {
     const dateStr = formatDateMoscow_();
     const authorDisplay = getDisplayAuthorName_(sender, cfg);
@@ -3562,6 +3597,8 @@ function saveVoiceSubmission_(cfg, chatId, msgId, sender, voice, captionText, ro
     tgSendMessage_(cfg, chatId, lines.join('\n'), msgId, buildSavedArticleKeyboard_(targetFileId, false, role));
   } catch (err) {
     tgSendMessage_(cfg, chatId, 'Ошибка сохранения голосового: ' + (err && err.message ? err.message : String(err)), msgId, buildMenuInlineKeyboard_(role));
+  } finally {
+    setSavingFileFlag_(userKey, false);
   }
 }
 
