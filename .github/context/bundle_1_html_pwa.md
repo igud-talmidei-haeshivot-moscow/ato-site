@@ -1,5 +1,5 @@
 # КОНТЕКСТ 1 • HTML И PWA (АТО • תשפ״ז)
-_Автоматически собрано из ветки `main`: 2026-12-20 10:05 UTC_
+_Автоматически собрано из ветки `main`: 2026-12-20 10:37 UTC_
 
 ---
 
@@ -113,6 +113,7 @@ _Автоматически собрано из ветки `main`: 2026-12-20 10
         </div>
       </div>
       <div class="tg-links">
+        <div id="authHeaderSlot" class="auth-header-slot"></div>
         <a href="https://t.me/Igud_Talmidei_Haeshivot_5787" target="_blank" rel="noopener" class="tg-btn primary">
           <span>Telegram-канал АТО</span>
           <span>↗</span>
@@ -202,6 +203,20 @@ _Автоматически собрано из ветки `main`: 2026-12-20 10
         <button type="button" id="legalCloseBtn" class="pdf-close-btn" aria-label="Закрыть окно">Закрыть ✕</button>
       </div>
       <div class="legal-body" id="legalModalBody"></div>
+    </div>
+  </div>
+
+  <!-- Модальное окно входа через Telegram и профиля читателя -->
+  <div class="auth-modal" id="authModal" role="dialog" aria-modal="true" aria-labelledby="authModalTitle">
+    <div class="auth-dialog">
+      <div class="legal-toolbar">
+        <div class="legal-title-wrap">
+          <span class="diamond"></span>
+          <h2 class="legal-title" id="authModalTitle">Вход через Telegram</h2>
+        </div>
+        <button type="button" id="authCloseBtn" class="pdf-close-btn" aria-label="Закрыть окно">Закрыть ✕</button>
+      </div>
+      <div class="auth-body" id="authModalBody"></div>
     </div>
   </div>
 
