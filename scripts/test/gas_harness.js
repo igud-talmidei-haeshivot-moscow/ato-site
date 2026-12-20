@@ -211,8 +211,8 @@ function createEnv(options = {}) {
       },
     },
     Utilities: {
-      DigestAlgorithm: { SHA_256: 'SHA_256' },
-      computeDigest: (_alg, bytes) => Array.from(crypto.createHash('sha256').update(Buffer.from(bytes)).digest()).map(b => (b > 127 ? b - 256 : b)),
+      DigestAlgorithm: { SHA_256: 'SHA_256', SHA_1: 'SHA_1' },
+      computeDigest: (alg, bytes) => Array.from(crypto.createHash(alg === 'SHA_1' ? 'sha1' : 'sha256').update(Buffer.from(bytes)).digest()).map(b => (b > 127 ? b - 256 : b)),
       newBlob: (data, mime, name) => ({ getBytes: () => Array.from(Buffer.from(String(data))), getName: () => name || 'blob', getContentType: () => mime || 'text/plain' }),
       formatDate: (d, _tz, fmt) => {
         const p = n => String(n).padStart(2, '0');
