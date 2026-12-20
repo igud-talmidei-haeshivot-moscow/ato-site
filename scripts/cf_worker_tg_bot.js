@@ -852,7 +852,7 @@ async function verifySessionToken(token, botToken) {
 }
 
 async function getGasInternalSecret(env) {
-  const explicit = String(env.GAS_INTERNAL_SECRET || env.TG_WEBHOOK_SECRET || '').trim();
+  const explicit = String(env.GAS_INTERNAL_SECRET || '').trim();
   if (explicit) return explicit;
   return sha256Hex(`${env.TG_BOT_TOKEN}:ato-gas-internal`);
 }
@@ -936,7 +936,8 @@ async function handleApiRequest(request, url, env) {
       }, 200, allowedOrigin);
     } catch (err) {
       console.error('/api/auth/telegram GAS error:', err);
-      return apiJson({ ok: false, error: 'backend_unavailable' }, 502, allowedOrigin);
+      const errCode = String(err?.message || '').includes('forbidden') ? 'gas_auth_mismatch' : 'backend_unavailable';
+      return apiJson({ ok: false, error: errCode }, 502, allowedOrigin);
     }
   }
 

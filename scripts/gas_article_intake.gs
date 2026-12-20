@@ -1160,11 +1160,7 @@ function toggleReleaseSubscription_(cfg, userId) {
 
 function getInternalApiSecret_(cfg) {
   const props = PropertiesService.getScriptProperties();
-  const explicit = String(
-    props.getProperty('GAS_INTERNAL_SECRET') ||
-    props.getProperty('TG_WEBHOOK_SECRET') ||
-    ''
-  ).trim();
+  const explicit = String(props.getProperty('GAS_INTERNAL_SECRET') || '').trim();
   if (explicit) return explicit;
   if (cfg && cfg.botToken) {
     return sha256Hex_(cfg.botToken + ':ato-gas-internal');
