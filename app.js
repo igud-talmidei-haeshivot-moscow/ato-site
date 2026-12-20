@@ -269,11 +269,13 @@ function setActiveButton(targetBtn) {
   if (targetBtn) targetBtn.classList.add("active");
   const searchEl = document.getElementById("searchInput");
   searchEl.style.display = (currentMode === "DONATE" || currentMode === "ABOUT" || currentMode === "QUIZZES") ? "none" : "block";
-  if (currentMode === "NIGUNIM") {
-    searchEl.placeholder = "Поиск нигуна по названию или тому...";
-  } else {
-    searchEl.placeholder = "Поиск по статьям и авторам...";
-  }
+  const placeholders = {
+    NIGUNIM: "Поиск нигуна (название или том)...",
+    NEWS: "Поиск по новостям и публикациям...",
+    ISSUES: "Поиск по выпускам и номерам...",
+    ARTICLES: "Поиск по статьям и авторам..."
+  };
+  searchEl.placeholder = placeholders[currentMode] || placeholders.ARTICLES;
 }
 
 function renderRubricSubBar(articles) {
@@ -345,6 +347,15 @@ prompt("Скопируйте прямую ссылку:", fullUrl);
 }
 }
 
+function truncateAtWord(text, maxLen) {
+  const clean = (text || "").replace(/\s+/g, " ").trim();
+  if (clean.length <= maxLen) return clean;
+  const sliced = clean.slice(0, maxLen);
+  const lastSpace = sliced.lastIndexOf(" ");
+  const cut = lastSpace > Math.floor(maxLen * 0.6) ? sliced.slice(0, lastSpace) : sliced;
+  return `${cut.replace(/[,.;:!?—–-]+$/, "").trim()}…`;
+}
+
 function renderFeaturedIssue() {
 const slot = document.getElementById("featuredIssueSlot");
 if (!slot) return;
@@ -356,8 +367,7 @@ return;
 
 const slug = `issue-${latest.id}`;
 const metaBadge = [latest.type || "Выпуск", latest.period].filter(Boolean).join(" • ");
-const rawDesc = (latest.desc || "").replace(/\s+/g, " ").trim();
-const shortDesc = rawDesc.length > 195 ? `${rawDesc.slice(0, 192).trim()}…` : rawDesc;
+const shortDesc = truncateAtWord(latest.desc, 195);
 
 slot.innerHTML = `
 <section class="featured-issue-banner" aria-label="Свежий выпуск номера">
@@ -2250,7 +2260,7 @@ function renderQuizzesSection(area) {
   if (questions.length === 0) {
     const empty = document.createElement("div");
     empty.className = "quiz-empty-state";
-    empty.textContent = `В разделе «${quizState.category}» (${quizState.level}) пока нет вопросов. Новые тесты можно добавить на лист Quizzes в таблице АТО.`;
+    empty.textContent = `В разделе «${quizState.category}» (${quizState.level}) пока нет вопросов. Новые тесты появятся здесь позже.`;
     card.appendChild(empty);
     shell.appendChild(card);
     area.innerHTML = "";
