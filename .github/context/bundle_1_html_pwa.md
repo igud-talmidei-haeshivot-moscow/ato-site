@@ -1,5 +1,5 @@
 # КОНТЕКСТ 1 • HTML И PWA (АТО • תשפ״ז)
-_Автоматически собрано из ветки `main`: 2026-12-20 16:34 UTC_
+_Автоматически собрано из ветки `main`: 2026-12-20 16:51 UTC_
 
 ---
 
@@ -42,7 +42,7 @@ _Автоматически собрано из ветки `main`: 2026-12-20 16
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Oswald:wght@500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=20261220-7" />
+  <link rel="stylesheet" href="style.css?v=20261220-8" />
 
   <!-- Yandex.Metrika counter -->
   <script type="text/javascript">
@@ -257,7 +257,7 @@ _Автоматически собрано из ветки `main`: 2026-12-20 16
 
   <div id="atoToast" class="ato-toast" role="status" aria-live="polite"></div>
   <button type="button" id="scrollTopBtn" class="scroll-top-btn" aria-label="Наверх" title="Наверх">↑</button>
-  <script src="app.js?v=20261220-7"></script>
+  <script src="app.js?v=20261220-8"></script>
 </body>
 </html>
 
@@ -298,7 +298,7 @@ _Автоматически собрано из ветки `main`: 2026-12-20 16
 ## Файл: `sw.js`
 
 ```javascript
-const STATIC_CACHE = "ato-static-v7";
+const STATIC_CACHE = "ato-static-v8";
 const DATA_CACHE = "ato-data-v1";
 const AUDIO_CACHE = "ato-audio-v1";
 const OFFLINE_CACHE = "ato-offline-v1";
@@ -307,8 +307,8 @@ const MAX_AUDIO_CACHE_ITEMS = 20;
 const APP_SHELL = [
   "./",
   "./index.html",
-  "./style.css?v=20261220-7",
-  "./app.js?v=20261220-7",
+  "./style.css?v=20261220-8",
+  "./app.js?v=20261220-8",
   "./data/quiz.json",
   "./logo.png",
   "./icon-192.png",

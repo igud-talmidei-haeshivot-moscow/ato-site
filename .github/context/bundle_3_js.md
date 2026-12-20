@@ -1,5 +1,5 @@
 # КОНТЕКСТ 3 • ЛОГИКА APP.JS (АТО • תשפ״ז)
-_Автоматически собрано из ветки `main`: 2026-12-20 16:34 UTC_
+_Автоматически собрано из ветки `main`: 2026-12-20 16:51 UTC_
 
 ---
 
@@ -281,8 +281,9 @@ function handleHashNavigation() {
       const slot = document.getElementById("dailyQuoteSlot");
       if (slot) {
         slot.scrollIntoView({ behavior: "smooth", block: "center" });
-        slot.classList.add("quote-highlight");
-        setTimeout(() => slot.classList.remove("quote-highlight"), 2200);
+        const box = slot.querySelector(".daily-quote-box") || slot;
+        box.classList.add("quote-highlighted");
+        setTimeout(() => box.classList.remove("quote-highlighted"), 2200);
       }
     }
     return;
@@ -1248,6 +1249,15 @@ function buildQuotesPool(manualQuotes, articles) {
     }));
 }
 
+function escapeQuoteHtml(value) {
+  return String(value == null ? "" : value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 function renderDailyQuote(excludeCurrent = false, forcedIndex = null) {
   const slot = document.getElementById("dailyQuoteSlot");
   if (!slot || allQuotes.length === 0) return;
@@ -1268,22 +1278,33 @@ function renderDailyQuote(excludeCurrent = false, forcedIndex = null) {
   const quoteSlug = `quote-${item.id || currentQuoteIndex + 1}`;
   const baseUrl = `${window.location.origin}${window.location.pathname}`;
   const quoteShareUrl = `${baseUrl}#${quoteSlug}`;
+  const counterLabel = allQuotes.length > 1 ? `${currentQuoteIndex + 1} / ${allQuotes.length}` : "";
+  const metaParts = [];
+  if (item.date) metaParts.push(String(item.date));
+  if (counterLabel) metaParts.push(counterLabel);
+  const metaHtml = metaParts.length
+    ? `<span class="daily-quote-counter">${escapeQuoteHtml(metaParts.join(" · "))}</span>`
+    : "";
 
   if (forcedIndex !== null || /^#quote-\d+$/i.test(window.location.hash)) {
     history.replaceState(null, "", `#${quoteSlug}`);
   }
 
   slot.innerHTML = `
-    <section class="daily-quote-box" aria-label="Быть Томимом каждый день">
+    <section class="daily-quote-box" aria-label="Мысль дня">
       <div class="daily-quote-top">
-        <div class="daily-quote-label">
-          <span class="diamond"></span>
-          <span>Быть Томимом каждый день</span>
+        <div class="daily-quote-head">
+          <div class="daily-quote-label">
+            <span class="diamond"></span>
+            <span>Мысль дня</span>
+          </div>
+          <div class="daily-quote-subtitle">Сильная цитата из материалов АТО</div>
         </div>
+        ${metaHtml}
       </div>
-      <blockquote class="daily-quote-text">«${item.text.replace(/^[«"]|[»"]$/g, "")}»</blockquote>
+      <blockquote class="daily-quote-text">«${escapeQuoteHtml(item.text.replace(/^[«"]|[»"]$/g, ""))}»</blockquote>
       <div class="daily-quote-bottom">
-        <div class="daily-quote-source">— ${item.source}</div>
+        <div class="daily-quote-source">— ${escapeQuoteHtml(item.source)}</div>
         <div class="daily-quote-actions" id="dailyQuoteActions"></div>
       </div>
     </section>
@@ -1299,6 +1320,15 @@ function renderDailyQuote(excludeCurrent = false, forcedIndex = null) {
     const slug = item.articleId ? `article-${item.articleId}` : "";
     readBtn.onclick = () => openPdfReader(item.title || item.source, item.link, slug);
     actionsEl.appendChild(readBtn);
+  }
+
+  if (sanitizeUrl(item.audio)) {
+    const audioBtn = document.createElement("button");
+    audioBtn.type = "button";
+    audioBtn.className = "quote-btn";
+    audioBtn.textContent = "Слушать ♫";
+    audioBtn.onclick = () => window.open(sanitizeUrl(item.audio), "_blank", "noopener,noreferrer");
+    actionsEl.appendChild(audioBtn);
   }
 
   const shareBtn = document.createElement("button");
@@ -1318,12 +1348,30 @@ function renderDailyQuote(excludeCurrent = false, forcedIndex = null) {
   actionsEl.appendChild(shareBtn);
 
   if (allQuotes.length > 1) {
-    const nextBtn = document.createElement("button");
-    nextBtn.type = "button";
-    nextBtn.className = "quote-btn";
-    nextBtn.textContent = "Другая мысль ↻";
-    nextBtn.onclick = () => renderDailyQuote(true);
-    actionsEl.appendChild(nextBtn);
+    const prevBtn = document.createElement("button");
+    prevBtn.type = "button";
+    prevBtn.className = "quote-btn icon-nav";
+    prevBtn.textContent = "←";
+    prevBtn.title = "Предыдущая мысль";
+    prevBtn.setAttribute("aria-label", "Предыдущая мысль");
+    prevBtn.onclick = () => renderDailyQuote(false, (currentQuoteIndex - 1 + allQuotes.length) % allQuotes.length);
+    actionsEl.appendChild(prevBtn);
+
+    const nextSeqBtn = document.createElement("button");
+    nextSeqBtn.type = "button";
+    nextSeqBtn.className = "quote-btn icon-nav";
+    nextSeqBtn.textContent = "→";
+    nextSeqBtn.title = "Следующая мысль";
+    nextSeqBtn.setAttribute("aria-label", "Следующая мысль");
+    nextSeqBtn.onclick = () => renderDailyQuote(false, (currentQuoteIndex + 1) % allQuotes.length);
+    actionsEl.appendChild(nextSeqBtn);
+
+    const randomBtn = document.createElement("button");
+    randomBtn.type = "button";
+    randomBtn.className = "quote-btn";
+    randomBtn.textContent = "Ещё мысль ↻";
+    randomBtn.onclick = () => renderDailyQuote(true);
+    actionsEl.appendChild(randomBtn);
   }
 }
 
@@ -3389,14 +3437,26 @@ async function init() {
       try {
         const qText = await fetchSheetText(QUOTES_CSV_URL, "quotes");
         const rows = parseCSV(qText);
+        const header = (rows[0] || []).map(h => String(h || "").trim().toLowerCase());
+        const findCol = (patterns, fallback) => {
+          const idx = header.findIndex(h => patterns.some(p => h.includes(p)));
+          return idx >= 0 ? idx : fallback;
+        };
+        const cText = findCol(["цитат", "текст", "quote", "мысл"], 0);
+        const cSource = findCol(["источник", "автор", "source", "author"], 1);
+        const cLink = findCol(["pdf", "ссылк", "link", "url", "стать"], 2);
+        const cDate = findCol(["дат", "date", "день"], -1);
+        const cAudio = findCol(["аудио", "audio", "mp3", "звук"], -1);
         manualQuotes = rows.slice(1)
-          .filter(r => r[0])
+          .filter(r => r[cText] && String(r[cText]).trim())
           .map((r, i) => ({
             id: i + 1,
-            text: r[0] || "",
-            source: r[1] || "Сообщество АТО",
-            title: r[1] || "Статья АТО",
-            link: r[2] || ""
+            text: String(r[cText] || "").trim(),
+            source: (cSource >= 0 && r[cSource]) ? String(r[cSource]).trim() : "Сообщество АТО",
+            title: (cSource >= 0 && r[cSource]) ? String(r[cSource]).trim() : "Статья АТО",
+            link: (cLink >= 0 && r[cLink]) ? String(r[cLink]).trim() : "",
+            date: (cDate >= 0 && r[cDate]) ? String(r[cDate]).trim() : "",
+            audio: (cAudio >= 0 && r[cAudio]) ? String(r[cAudio]).trim() : ""
           }));
       } catch (qErr) {
         console.warn("Quotes CSV unavailable:", qErr);

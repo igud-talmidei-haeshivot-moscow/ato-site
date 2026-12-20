@@ -1,5 +1,5 @@
 # КОНТЕКСТ 2 • СТИЛИ CSS (АТО • תשפ״ז)
-_Автоматически собрано из ветки `main`: 2026-12-20 16:34 UTC_
+_Автоматически собрано из ветки `main`: 2026-12-20 16:51 UTC_
 
 ---
 
@@ -1173,7 +1173,7 @@ footer a:hover {
   transform: translateY(-2px);
   box-shadow: 0 10px 24px rgba(30, 136, 229, 0.55);
 }
-/* Блок «Быть Томимом каждый день» */
+/* Блок «Мысль дня» */
 .daily-quote-box {
   margin: 1.75rem auto 0;
   background: linear-gradient(135deg, #FFFFFF 0%, #EEF5FD 100%);
@@ -1194,6 +1194,30 @@ footer a:hover {
   justify-content: space-between;
   align-items: center;
   gap: 0.5rem;
+}
+
+.daily-quote-head {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.daily-quote-subtitle {
+  font-size: 0.8rem;
+  color: var(--text-muted, #5c6f89);
+}
+
+.daily-quote-counter {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-muted, #5c6f89);
+  letter-spacing: 0.03em;
+}
+
+.quote-btn.icon-nav {
+  padding: 0.42rem 0.65rem;
+  min-width: 2.15rem;
+  text-align: center;
 }
 
 .daily-quote-label {
