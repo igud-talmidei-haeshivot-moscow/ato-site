@@ -1,6 +1,7 @@
-const STATIC_CACHE = "ato-static-v1";
+const STATIC_CACHE = "ato-static-v2";
 const DATA_CACHE = "ato-data-v1";
 const AUDIO_CACHE = "ato-audio-v1";
+const MAX_AUDIO_CACHE_ITEMS = 20;
 
 const APP_SHELL = [
   "./",
@@ -8,8 +9,17 @@ const APP_SHELL = [
   "./style.css",
   "./app.js",
   "./logo.png",
+  "./icon-192.png",
+  "./icon-512.png",
   "./manifest.json"
 ];
+
+async function trimCache(cache, maxItems) {
+  const keys = await cache.keys();
+  if (keys.length <= maxItems) return;
+  const toDelete = keys.slice(0, keys.length - maxItems);
+  await Promise.all(toDelete.map((key) => cache.delete(key)));
+}
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -36,15 +46,25 @@ self.addEventListener("fetch", (event) => {
 
   const url = new URL(req.url);
 
-  // 1. Локальные MP3-файлы нигунов (Cache-First с сохранением прослушанного)
+  // 1. Локальные MP3-файлы нигунов (Cache-First с ограничением до 20 последних треков)
   if (url.origin === self.location.origin && url.pathname.includes("/audio/")) {
     event.respondWith(
       caches.open(AUDIO_CACHE).then(async (cache) => {
         const cached = await cache.match(req);
-        if (cached) return cached;
+        if (cached) {
+          const touchCopy = cached.clone();
+          event.waitUntil(
+            cache.delete(req)
+              .then(() => cache.put(req, touchCopy))
+              .then(() => trimCache(cache, MAX_AUDIO_CACHE_ITEMS))
+              .catch(() => {})
+          );
+          return cached;
+        }
         const networkRes = await fetch(req);
         if (networkRes && networkRes.status === 200) {
-          cache.put(req, networkRes.clone());
+          await cache.put(req, networkRes.clone());
+          await trimCache(cache, MAX_AUDIO_CACHE_ITEMS);
         }
         return networkRes;
       })
