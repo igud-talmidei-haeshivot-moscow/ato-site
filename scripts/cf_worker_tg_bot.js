@@ -20,6 +20,8 @@
 
 const DEFAULT_REPO = 'igud-talmidei-haeshivot-moscow/ato-site';
 const READ_CACHE_TTL_MS = 45000; // 45 сек read-through кэш для queue/plan/status/checklist
+const LEADERBOARD_CACHE_TTL_MS = 60000; // 60 сек кэш для GET /api/leaderboard
+const LEADERBOARD_CACHE_KEY = 'leaderboard:top10';
 const READ_CACHE = new Map();
 
 function getReadCache(key) {
@@ -937,6 +939,7 @@ async function handleApiRequest(request, url, env) {
         username: verified.user.username,
         first_name: verified.user.first_name,
       });
+      invalidateReadCache([LEADERBOARD_CACHE_KEY]);
       const token = await signSessionToken(verified.user, env.TG_BOT_TOKEN);
       return apiJson({
         ok: true,
@@ -949,6 +952,28 @@ async function handleApiRequest(request, url, env) {
       console.error('/api/auth/telegram GAS error:', err);
       const errCode = String(err?.message || '').includes('forbidden') ? 'gas_auth_mismatch' : 'backend_unavailable';
       return apiJson({ ok: false, error: errCode }, 502, allowedOrigin);
+    }
+  }
+
+  if (request.method === 'GET' && url.pathname === '/api/leaderboard') {
+    const cachedItems = getReadCache(LEADERBOARD_CACHE_KEY);
+    if (Array.isArray(cachedItems)) {
+      return apiJson({ ok: true, items: cachedItems, cached: true }, 200, allowedOrigin);
+    }
+    try {
+      const gasRes = await callGasInternal(env, { action: 'leaderboard_get' });
+      const rawItems = Array.isArray(gasRes?.items) ? gasRes.items : [];
+      const sanitizedItems = rawItems.slice(0, 10).map((entry) => ({
+        display_name: String(entry?.display_name || 'Читатель АТО').trim().slice(0, 60) || 'Читатель АТО',
+        streak_days: Math.max(0, Number(entry?.streak_days || 0) || 0),
+        best_streak: Math.max(0, Number(entry?.best_streak || 0) || 0),
+        role_status: String(entry?.role_status || '').trim().slice(0, 60),
+      }));
+      setReadCache(LEADERBOARD_CACHE_KEY, sanitizedItems, LEADERBOARD_CACHE_TTL_MS);
+      return apiJson({ ok: true, items: sanitizedItems, cached: false }, 200, allowedOrigin);
+    } catch (err) {
+      console.error('/api/leaderboard GAS error:', err);
+      return apiJson({ ok: false, error: 'backend_unavailable' }, 502, allowedOrigin);
     }
   }
 
@@ -1009,6 +1034,7 @@ async function handleApiRequest(request, url, env) {
           settings_only: true,
           show_in_leaderboard: body.show_in_leaderboard,
         });
+        invalidateReadCache([LEADERBOARD_CACHE_KEY]);
         return apiJson({
           ok: true,
           profile: gasRes.profile,
@@ -1062,6 +1088,7 @@ async function handleApiRequest(request, url, env) {
         gasPayload.show_in_leaderboard = body.show_in_leaderboard;
       }
       const gasRes = await callGasInternal(env, gasPayload);
+      invalidateReadCache([LEADERBOARD_CACHE_KEY]);
       return apiJson({
         ok: true,
         profile: gasRes.profile,
@@ -1085,6 +1112,7 @@ async function handleApiRequest(request, url, env) {
         action: 'profile_delete',
         telegram_id: session.sub,
       });
+      invalidateReadCache([LEADERBOARD_CACHE_KEY]);
       return apiJson({
         ok: true,
         deleted: Boolean(gasRes.deleted),

@@ -252,7 +252,10 @@ function doPost(e) {
     if (
       payload &&
       typeof payload === 'object' &&
-      (payload.action === 'auth_visit' || payload.action === 'profile_update' || payload.action === 'profile_delete')
+      (payload.action === 'auth_visit' ||
+        payload.action === 'profile_update' ||
+        payload.action === 'profile_delete' ||
+        payload.action === 'leaderboard_get')
     ) {
       setDebugBranch_('internal_' + payload.action);
       const cfg = getConfig_();
@@ -267,6 +270,11 @@ function doPost(e) {
       }
       if (payload.action === 'profile_delete') {
         const res = handleProfileDelete_(cfg, payload);
+        flushDebug_();
+        return jsonOutput_(res);
+      }
+      if (payload.action === 'leaderboard_get') {
+        const res = handleLeaderboardGet_(cfg);
         flushDebug_();
         return jsonOutput_(res);
       }
@@ -1497,6 +1505,44 @@ function handleProfileDelete_(cfg, payload) {
   } finally {
     lock.releaseLock();
   }
+}
+
+function handleLeaderboardGet_(cfg) {
+  const ss = SpreadsheetApp.openById(cfg.archiveSheetId);
+  const sheet = ss.getSheetByName(USERS_SHEET_NAME);
+  if (!sheet || sheet.getLastRow() < 2) {
+    return { ok: true, items: [] };
+  }
+
+  const values = sheet.getDataRange().getValues();
+  const items = [];
+  for (let i = 1; i < values.length; i++) {
+    const row = values[i];
+    const leaderboardRaw = String(row[14] || '').trim().toUpperCase();
+    const showInLeaderboard = leaderboardRaw === '' ? true : leaderboardRaw !== 'FALSE';
+    if (!showInLeaderboard) continue;
+
+    const streakDays = Math.max(0, Number(row[7] || 0) || 0);
+    const bestStreak = Math.max(streakDays, Number(row[8] || 0) || 0);
+    if (streakDays <= 0 && bestStreak <= 0) continue;
+
+    const displayName = String(row[3] || '').trim() || String(row[2] || '').trim() || 'Читатель АТО';
+    const roleStatus = String(row[4] || '').trim();
+    items.push({
+      display_name: displayName,
+      streak_days: streakDays,
+      best_streak: bestStreak,
+      role_status: roleStatus,
+    });
+  }
+
+  items.sort(function(a, b) {
+    if (b.streak_days !== a.streak_days) return b.streak_days - a.streak_days;
+    if (b.best_streak !== a.best_streak) return b.best_streak - a.best_streak;
+    return a.display_name.localeCompare(b.display_name, 'ru');
+  });
+
+  return { ok: true, items: items.slice(0, 10) };
 }
 
 function buildReaderKeyboard_() {

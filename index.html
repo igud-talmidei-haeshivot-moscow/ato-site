@@ -34,7 +34,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Oswald:wght@500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=20261220-4" />
+  <link rel="stylesheet" href="style.css?v=20261220-7" />
 
   <!-- Yandex.Metrika counter -->
   <script type="text/javascript">
@@ -91,56 +91,60 @@
   <header>
     <div class="container header-grid">
       <div class="brand-block">
-        <div class="logo-frame">
+        <div class="logo-frame" title="Сообщество АТО">
           <img src="logo.png" alt="Игуд Талмидей а-Ешивот — Сообщество АТО">
         </div>
-        <div>
-          <div class="brand-eyebrow">
-            <span class="diamond"></span>
-            <span>Tomchei Tmimin Lubavitch Moscow • תשפ״ז</span>
-            <span class="diamond"></span>
-          </div>
+        <div class="brand-title-wrap">
           <h1>Сообщество АТО</h1>
-          <p class="subtitle">Игуд Талмидей а-Ешивот Москва • Архив журналов, койвецов, новости ешивы и не только!</p>
+          <p class="subtitle">Игуд Талмидей а-Ешивот • Москва</p>
         </div>
       </div>
-      <div class="tg-links">
-        <div id="authHeaderSlot" class="auth-header-slot"></div>
-        <a href="https://t.me/Igud_Talmidei_Haeshivot_5787" target="_blank" rel="noopener" class="tg-btn primary">
-          <span>Telegram-канал АТО</span>
-          <span>↗</span>
-        </a>
-        <a href="https://t.me/ATO_Moscow" target="_blank" rel="noopener" class="tg-sub-link">
-          Связаться с редакцией: @ATO_Moscow
-        </a>
-      </div>
+      <div id="authHeaderSlot" class="auth-header-slot"></div>
     </div>
   </header>
 
   <main>
     <div class="container">
-      <div id="featuredIssueSlot"></div>
-      <div id="calendarContextSlot"></div>
-      <div id="dailyQuoteSlot"></div>
-      <div id="resumeNigunSlot"></div>
-
       <div class="controls">
         <nav class="main-tabs" id="mainTabs" aria-label="Разделы сайта">
-          <button type="button" class="filter-btn active" data-mode="ARTICLES">Статьи</button>
-          <button type="button" class="filter-btn" data-mode="ISSUES">Выпуски (PDF)</button>
+          <button type="button" class="filter-btn active" data-mode="HOME">Главная</button>
+          <button type="button" class="filter-btn" data-mode="READ">Читать</button>
           <button type="button" class="filter-btn" data-mode="NIGUNIM">Нигуним</button>
-          <button type="button" class="filter-btn" data-mode="NEWS">Новости</button>
-          <button type="button" class="filter-btn" data-mode="QUIZZES">📝 Тесты</button>
-          <button type="button" class="filter-btn" data-mode="DONATE">Пожертвования</button>
-          <button type="button" class="filter-btn" data-mode="ABOUT">О сообществе</button>
+          <button type="button" class="filter-btn" data-mode="QUIZZES">Тесты</button>
+          <div class="more-menu-wrap" id="moreMenuWrap">
+            <button type="button" class="filter-btn more-menu-btn" id="moreMenuToggle" aria-expanded="false" aria-haspopup="menu">Ещё ▾</button>
+            <div class="more-menu-popover" id="moreMenuPopover" role="menu">
+              <button type="button" class="more-menu-item" data-mode="NEWS" role="menuitem">Новости</button>
+              <button type="button" class="more-menu-item" data-mode="ABOUT" role="menuitem">О сообществе</button>
+              <button type="button" class="more-menu-item" data-mode="DONATE" role="menuitem">Пожертвования</button>
+              <a href="https://t.me/TG_TOKEN_ATObot" target="_blank" rel="noopener noreferrer" class="more-menu-item more-menu-link" role="menuitem">Анонимный вопрос ↗</a>
+            </div>
+          </div>
         </nav>
-        <input type="search" id="searchInput" class="search-input" placeholder="Поиск по статьям и авторам...">
+        <input type="search" id="searchInput" class="search-input" placeholder="Поиск по статьям и нигунам...">
+      </div>
+
+      <div id="resumeNigunSlot"></div>
+
+      <div id="homeOverviewSection" class="home-overview-section">
+        <div id="featuredIssueSlot"></div>
+        <div id="calendarContextSlot"></div>
+        <div id="dailyQuoteSlot"></div>
       </div>
 
       <div class="sub-filters" id="rubricSubBar"></div>
       <div id="contentArea">
         <div class="status-box">Загрузка архива...</div>
       </div>
+
+      <section class="bottom-community-dock" id="bottomCommunityDock" aria-label="Дополнительные разделы и связь">
+        <div class="bottom-dock-links">
+          <button type="button" class="dock-pill-btn" data-mode-jump="NEWS">Новости</button>
+          <button type="button" class="dock-pill-btn" data-mode-jump="ABOUT">О сообществе</button>
+          <button type="button" class="dock-pill-btn" data-mode-jump="DONATE">Поддержать АТО</button>
+          <a href="https://t.me/TG_TOKEN_ATObot" target="_blank" rel="noopener noreferrer" class="dock-pill-btn dock-bot-link">Анонимный вопрос в бот ↗</a>
+        </div>
+      </section>
     </div>
   </main>
 
@@ -245,6 +249,6 @@
 
   <div id="atoToast" class="ato-toast" role="status" aria-live="polite"></div>
   <button type="button" id="scrollTopBtn" class="scroll-top-btn" aria-label="Наверх" title="Наверх">↑</button>
-  <script src="app.js?v=20261220-4"></script>
+  <script src="app.js?v=20261220-7"></script>
 </body>
 </html>

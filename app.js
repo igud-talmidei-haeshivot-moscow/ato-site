@@ -20,11 +20,15 @@ let allPatrons = [];
 let allNews = [];
 let allQuotes = [];
 let currentQuoteIndex = 0;
-let currentMode = "ARTICLES";
+let currentMode = "HOME";
+let currentReadKind = "ARTICLES";
 let currentRubric = "ALL";
 let currentAuthor = "ALL";
+let currentNigunTab = "ALL"; // "ALL" | "PLAYLISTS" | "FAVORITES"
 let currentNigunCollection = "ALL";
 let currentNigunCategory = "ALL";
+let currentSelectedPlaylistId = "";
+let currentQuizzesTab = "QUIZZES"; // "QUIZZES" | "LEADERBOARD"
 let currentNewsCategory = "ALL";
 let currentCalendarFilter = null;
 let sheetsLoadFailed = false;
@@ -33,6 +37,9 @@ const ATO_BOT_URL = "https://t.me/TG_TOKEN_ATObot";
 const BOOKMARKS_STORAGE_KEY = "ato_bookmarks_v1";
 const LAST_NIGUN_STORAGE_KEY = "ato_last_nigun_v1";
 const QUIZ_BEST_STORAGE_KEY = "ato_quiz_best_v1";
+const PLAYLISTS_STORAGE_KEY = "ato_playlists_v1";
+const OFFLINE_META_STORAGE_KEY = "ato_offline_meta_v1";
+const OFFLINE_CACHE_NAME = "ato-offline-v1";
 
 function readJsonStorage(key, fallback) {
   try {
@@ -206,12 +213,18 @@ function handleHashNavigation() {
   const hash = window.location.hash.replace(/^#/, "").trim();
   if (!hash) return;
 
+  if (/^leaderboard$/i.test(hash)) {
+    navigateToMode("QUIZZES", { quizzesTab: "LEADERBOARD" });
+    return;
+  }
+
   if (/^quizzes$/i.test(hash)) {
-    currentMode = "QUIZZES";
-    const quizzesBtn = document.querySelector('#mainTabs [data-mode="QUIZZES"]');
-    setActiveButton(quizzesBtn);
-    renderRubricSubBar(allArticles);
-    renderContent();
+    navigateToMode("QUIZZES", { quizzesTab: "QUIZZES" });
+    return;
+  }
+
+  if (/^playlists?$/i.test(hash)) {
+    navigateToMode("NIGUNIM", { nigunTab: "PLAYLISTS" });
     return;
   }
 
@@ -220,11 +233,7 @@ function handleHashNavigation() {
     const idx = parseInt(issueMatch[1], 10) - 1;
     const item = allIssues[idx];
     if (item && sanitizeUrl(item.link)) {
-      currentMode = "ISSUES";
-      const issuesBtn = document.querySelector('#mainTabs [data-mode="ISSUES"]');
-      setActiveButton(issuesBtn);
-      renderRubricSubBar(allArticles);
-      renderContent();
+      navigateToMode("READ", { readKind: "ISSUES" });
       scrollToAndHighlightCard(`issue-${item.id}`);
       openPdfReader(item.title, item.link, `issue-${idx + 1}`);
     }
@@ -236,14 +245,7 @@ function handleHashNavigation() {
     const idx = parseInt(articleMatch[1], 10) - 1;
     const item = allArticles[idx];
     if (item && sanitizeUrl(item.link)) {
-      currentMode = "ARTICLES";
-      currentRubric = "ALL";
-      currentAuthor = "ALL";
-      currentCalendarFilter = null;
-      const articlesBtn = document.querySelector('#mainTabs [data-mode="ARTICLES"]');
-      setActiveButton(articlesBtn);
-      renderRubricSubBar(allArticles);
-      renderContent();
+      navigateToMode("READ", { readKind: "ARTICLES", rubric: "ALL", author: "ALL", calendarFilter: null });
       scrollToAndHighlightCard(`article-${item.id}`);
       openPdfReader(item.title, item.link, `article-${idx + 1}`);
     }
@@ -255,13 +257,7 @@ function handleHashNavigation() {
     const idx = parseInt(nigunMatch[1], 10) - 1;
     const item = allNigunim[idx];
     if (item && sanitizeUrl(item.audio)) {
-     currentMode = "NIGUNIM";
-    currentNigunCollection = "ALL";
-    currentNigunCategory = "ALL";
-    const nigunBtn = document.querySelector('#mainTabs [data-mode="NIGUNIM"]');
-      setActiveButton(nigunBtn);
-      renderRubricSubBar(allArticles);
-      renderContent();
+      navigateToMode("NIGUNIM", { nigunTab: "ALL", resetNigunFilter: true });
       playNigunFromList(item, allNigunim);
     }
     return;
@@ -271,6 +267,7 @@ function handleHashNavigation() {
   if (quoteMatch) {
     const idx = parseInt(quoteMatch[1], 10) - 1;
     if (allQuotes[idx]) {
+      navigateToMode("HOME");
       currentQuoteIndex = idx;
       renderDailyQuote(false);
       const slot = document.getElementById("dailyQuoteSlot");
@@ -308,25 +305,17 @@ function handleHashNavigation() {
   const matchedIssues = allIssues.filter(i => matchesItemSlug(i, true));
 
   if (matchedArticles.length > 0) {
-    currentMode = "ARTICLES";
-    currentRubric = "ALL";
-    currentAuthor = "ALL";
-    currentCalendarFilter = matchedArticles.length > 1
+    const calFilter = matchedArticles.length > 1
       ? { label: decodeURIComponent(hash).replace(/-/g, " "), keys: new Set(matchedArticles.map(a => `article-${a.id}`)) }
       : null;
-    setActiveButton(document.querySelector('#mainTabs [data-mode="ARTICLES"]'));
-    renderRubricSubBar(allArticles);
-    renderContent();
+    navigateToMode("READ", { readKind: "ARTICLES", rubric: "ALL", author: "ALL", calendarFilter: calFilter });
     const first = matchedArticles[0];
     scrollToAndHighlightCard(`article-${first.id}`);
     if (matchedArticles.length === 1 && sanitizeUrl(first.link)) {
       openPdfReader(first.title, first.link, requestedTagSlug);
     }
   } else if (matchedIssues.length > 0) {
-    currentMode = "ISSUES";
-    setActiveButton(document.querySelector('#mainTabs [data-mode="ISSUES"]'));
-    renderRubricSubBar(allArticles);
-    renderContent();
+    navigateToMode("READ", { readKind: "ISSUES" });
     const first = matchedIssues[0];
     scrollToAndHighlightCard(`issue-${first.id}`);
     if (matchedIssues.length === 1 && sanitizeUrl(first.link)) {
@@ -342,14 +331,8 @@ function toAuthorSlug(authorName) {
 }
 
 function filterByAuthor(authorName, shouldScroll = true) {
-  currentMode = "ARTICLES";
-  currentRubric = "ALL";
-  currentAuthor = authorName || "ALL";
-
-  const articlesBtn = document.querySelector('#mainTabs [data-mode="ARTICLES"]');
-  setActiveButton(articlesBtn);
-  renderRubricSubBar(allArticles);
-  renderContent();
+  const nextAuthor = authorName || "ALL";
+  navigateToMode("READ", { readKind: "ARTICLES", rubric: "ALL", author: nextAuthor, calendarFilter: null });
 
   if (currentAuthor !== "ALL") {
     history.replaceState(null, "", `#author-${encodeURIComponent(toAuthorSlug(currentAuthor))}`);
@@ -433,32 +416,131 @@ const normalizeLabel = (str) => {
   return clean ? clean[0].toUpperCase() + clean.slice(1).toLowerCase() : "";
 };
 
+function closeMoreMenu() {
+  const wrap = document.getElementById("moreMenuWrap");
+  const toggle = document.getElementById("moreMenuToggle");
+  if (wrap) wrap.classList.remove("open");
+  if (toggle) toggle.setAttribute("aria-expanded", "false");
+}
+
 function setActiveButton(targetBtn) {
   document.querySelectorAll("#mainTabs .filter-btn").forEach(b => b.classList.remove("active"));
-  if (targetBtn) targetBtn.classList.add("active");
+  document.querySelectorAll("#moreMenuPopover .more-menu-item[data-mode]").forEach(b => {
+    b.classList.toggle("active", b.dataset.mode === currentMode);
+  });
+
+  if (targetBtn) {
+    targetBtn.classList.add("active");
+  } else if (currentMode === "NEWS" || currentMode === "ABOUT" || currentMode === "DONATE") {
+    document.getElementById("moreMenuToggle")?.classList.add("active");
+  }
+
+  document.querySelectorAll("#bottomCommunityDock [data-mode-jump]").forEach(b => {
+    b.classList.toggle("active", b.dataset.modeJump === currentMode);
+  });
+
+  const homeOverview = document.getElementById("homeOverviewSection");
+  if (homeOverview) {
+    homeOverview.style.display = currentMode === "HOME" ? "" : "none";
+  }
+
   const searchEl = document.getElementById("searchInput");
-  searchEl.style.display = (currentMode === "DONATE" || currentMode === "ABOUT" || currentMode === "QUIZZES") ? "none" : "block";
-  const placeholders = {
-    NIGUNIM: "Поиск нигуна (название или том)...",
-    NEWS: "Поиск по новостям и публикациям...",
-    ISSUES: "Поиск по выпускам и номерам...",
-    ARTICLES: "Поиск по статьям и авторам..."
-  };
-  searchEl.placeholder = placeholders[currentMode] || placeholders.ARTICLES;
+  if (searchEl) {
+    const showSearch = currentMode === "HOME" || currentMode === "READ" || currentMode === "NIGUNIM" || currentMode === "NEWS";
+    searchEl.style.display = showSearch ? "block" : "none";
+    const placeholders = {
+      HOME: "Поиск по статьям и нигунам...",
+      READ: currentReadKind === "ISSUES" ? "Поиск по выпускам..." : "Поиск по статьям и авторам...",
+      NIGUNIM: "Поиск нигуна (название или том)...",
+      NEWS: "Поиск по новостям..."
+    };
+    searchEl.placeholder = placeholders[currentMode] || placeholders.HOME;
+  }
+}
+
+function navigateToMode(mode, opts = {}) {
+  let targetMode = mode || "HOME";
+  if (targetMode === "ARTICLES") {
+    targetMode = "READ";
+    currentReadKind = "ARTICLES";
+  } else if (targetMode === "ISSUES") {
+    targetMode = "READ";
+    currentReadKind = "ISSUES";
+  }
+
+  currentMode = targetMode;
+
+  if (targetMode === "READ") {
+    if (opts.readKind) currentReadKind = opts.readKind;
+    if (opts.rubric !== undefined) currentRubric = opts.rubric;
+    if (opts.author !== undefined) currentAuthor = opts.author;
+    if (opts.calendarFilter !== undefined) currentCalendarFilter = opts.calendarFilter;
+    if (!opts.keepAuthorHash && currentAuthor === "ALL" && window.location.hash && /^#author-/i.test(window.location.hash)) {
+      history.replaceState(null, "", window.location.pathname + window.location.search);
+    }
+  } else if (targetMode === "NIGUNIM") {
+    if (opts.nigunTab) currentNigunTab = opts.nigunTab;
+    if (opts.resetNigunFilter) {
+      currentNigunCollection = "ALL";
+      currentNigunCategory = "ALL";
+    }
+  } else if (targetMode === "QUIZZES") {
+    if (opts.quizzesTab) currentQuizzesTab = opts.quizzesTab;
+  } else if (targetMode === "NEWS" && opts.resetNews) {
+    currentNewsCategory = "ALL";
+  }
+
+  closeMoreMenu();
+  const mainBtn = document.querySelector(`#mainTabs [data-mode="${currentMode}"]`);
+  setActiveButton(mainBtn);
+  renderRubricSubBar(allArticles);
+  renderContent();
 }
 
 function renderRubricSubBar(articles) {
   const subBar = document.getElementById("rubricSubBar");
   if (!subBar) return;
 
-  if (currentMode !== "ARTICLES" || sheetsLoadFailed) {
+  if (currentMode !== "READ" || sheetsLoadFailed) {
     subBar.innerHTML = "";
     return;
   }
 
+  subBar.innerHTML = "";
+
+  // Компактный переключатель внутри «Читать»: Статьи / Выпуски
+  const modeSwitch = document.createElement("div");
+  modeSwitch.className = "section-segmented-switch";
+  modeSwitch.setAttribute("role", "tablist");
+  modeSwitch.setAttribute("aria-label", "Формат материалов");
+
+  [
+    { id: "ARTICLES", label: `Статьи (${articles.length})` },
+    { id: "ISSUES", label: `Выпуски (${allIssues.length})` }
+  ].forEach(opt => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = currentReadKind === opt.id ? "seg-switch-btn active" : "seg-switch-btn";
+    btn.setAttribute("role", "tab");
+    btn.setAttribute("aria-selected", currentReadKind === opt.id ? "true" : "false");
+    btn.textContent = opt.label;
+    btn.onclick = () => {
+      currentReadKind = opt.id;
+      setActiveButton(document.querySelector('#mainTabs [data-mode="READ"]'));
+      renderRubricSubBar(articles);
+      renderContent();
+    };
+    modeSwitch.appendChild(btn);
+  });
+  subBar.appendChild(modeSwitch);
+
+  if (currentReadKind !== "ARTICLES") return;
+
+  const filtersRow = document.createElement("div");
+  filtersRow.className = "rubric-chips-row";
+
   const rubrics = ["ALL", ...new Set(articles.map(item => item.rubric).filter(Boolean))];
   const favCount = articles.filter(isArticleBookmarked).length;
-  subBar.innerHTML = "";
 
   rubrics.forEach(rubric => {
     const btn = document.createElement("button");
@@ -471,7 +553,7 @@ function renderRubricSubBar(articles) {
       renderRubricSubBar(articles);
       renderContent();
     };
-    subBar.appendChild(btn);
+    filtersRow.appendChild(btn);
   });
 
   const favBtn = document.createElement("button");
@@ -484,52 +566,93 @@ function renderRubricSubBar(articles) {
     renderRubricSubBar(articles);
     renderContent();
   };
-  subBar.appendChild(favBtn);
+  filtersRow.appendChild(favBtn);
+
+  subBar.appendChild(filtersRow);
 }
 
+let moreMenuBound = false;
 function setupFilters(articles) {
-  const tabs = document.querySelectorAll("#mainTabs .filter-btn");
+  const tabs = document.querySelectorAll("#mainTabs .filter-btn[data-mode]");
   tabs.forEach(btn => {
     btn.onclick = () => {
-      currentMode = btn.dataset.mode;
-      if (currentMode === "ARTICLES") {
-        currentRubric = "ALL";
-        currentAuthor = "ALL";
-        currentCalendarFilter = null;
-        if (window.location.hash && /^#author-/i.test(window.location.hash)) {
-          history.replaceState(null, "", window.location.pathname + window.location.search);
-        }
+      const m = btn.dataset.mode;
+      if (m === "READ") {
+        navigateToMode("READ", { rubric: "ALL", author: "ALL", calendarFilter: null });
+      } else if (m === "NIGUNIM") {
+        navigateToMode("NIGUNIM", { nigunTab: "ALL", resetNigunFilter: true });
+      } else {
+        navigateToMode(m);
       }
-      if (currentMode === "NIGUNIM") {
-        currentNigunCollection = "ALL";
-        currentNigunCategory = "ALL";
-      }
-      if (currentMode === "NEWS") currentNewsCategory = "ALL";
-      setActiveButton(btn);
-      renderRubricSubBar(articles);
-      renderContent();
     };
   });
 
+  document.querySelectorAll("#moreMenuPopover .more-menu-item[data-mode]").forEach(btn => {
+    btn.onclick = () => {
+      const m = btn.dataset.mode;
+      navigateToMode(m, { resetNews: true });
+    };
+  });
+
+  document.querySelectorAll("#bottomCommunityDock [data-mode-jump]").forEach(btn => {
+    btn.onclick = () => {
+      navigateToMode(btn.dataset.modeJump, { resetNews: true });
+      document.getElementById("mainTabs")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    };
+  });
+
+  if (!moreMenuBound) {
+    moreMenuBound = true;
+    const moreToggle = document.getElementById("moreMenuToggle");
+    const moreWrap = document.getElementById("moreMenuWrap");
+    if (moreToggle && moreWrap) {
+      moreToggle.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const isOpen = moreWrap.classList.toggle("open");
+        moreToggle.setAttribute("aria-expanded", isOpen ? "true" : "false");
+        const pop = document.getElementById("moreMenuPopover");
+        if (isOpen && pop) {
+          const rect = moreWrap.getBoundingClientRect();
+          if (rect.right < 230) {
+            pop.style.left = "0";
+            pop.style.right = "auto";
+          } else {
+            pop.style.left = "";
+            pop.style.right = "";
+          }
+        }
+      });
+      document.addEventListener("click", (e) => {
+        if (!moreWrap.contains(e.target)) closeMoreMenu();
+      });
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") closeMoreMenu();
+      });
+    }
+  }
+
+  setActiveButton(document.querySelector(`#mainTabs [data-mode="${currentMode}"]`));
   renderRubricSubBar(articles);
 }
+
 async function copyShareUrlToClipboard(hashSlug, btnEl, defaultLabel) {
-const baseUrl = `${window.location.origin}${window.location.pathname}`;
-const fullUrl = hashSlug ? `${baseUrl}#${hashSlug}` : baseUrl;
-try {
-await navigator.clipboard.writeText(fullUrl);
-showAtoToast("Ссылка скопирована ✓");
-if (btnEl) {
-btnEl.classList.add("copied");
-btnEl.textContent = "✓ Скопировано";
-setTimeout(() => {
-btnEl.classList.remove("copied");
-btnEl.textContent = defaultLabel;
-}, 2200);
-}
-} catch (err) {
-prompt("Скопируйте прямую ссылку:", fullUrl);
-}
+  const baseUrl = `${window.location.origin}${window.location.pathname}`;
+  const fullUrl = hashSlug ? `${baseUrl}#${hashSlug}` : baseUrl;
+  try {
+    await navigator.clipboard.writeText(fullUrl);
+    showAtoToast("Ссылка скопирована ✓");
+    if (btnEl) {
+      const isCompact = btnEl.dataset.compact === "1";
+      btnEl.classList.add("copied");
+      btnEl.textContent = isCompact ? "✓" : "✓ Скопировано";
+      setTimeout(() => {
+        btnEl.classList.remove("copied");
+        btnEl.textContent = defaultLabel;
+      }, 2200);
+    }
+  } catch (err) {
+    prompt("Скопируйте прямую ссылку:", fullUrl);
+  }
 }
 
 function truncateAtWord(text, maxLen) {
@@ -541,59 +664,300 @@ function truncateAtWord(text, maxLen) {
   return `${cut.replace(/[,.;:!?—–-]+$/, "").trim()}…`;
 }
 
-function renderFeaturedIssue() {
-const slot = document.getElementById("featuredIssueSlot");
-if (!slot) return;
-const latest = allIssues.find(item => sanitizeUrl(item.link));
-if (!latest) {
-slot.innerHTML = "";
-return;
+// ================= ОФЛАЙН-РЕЖИМ («В ДОРОГУ» / «СОХРАНИТЬ ОФЛАЙН») =================
+const offlineState = {
+  saving: false,
+  done: 0,
+  total: 0,
+  savedCount: 0,
+  cacheCount: 0,
+};
+
+function getOfflineMeta() {
+  return readJsonStorage(OFFLINE_META_STORAGE_KEY, null);
 }
 
-const slug = `issue-${latest.id}`;
-const metaBadge = [latest.type || "Выпуск", latest.period].filter(Boolean).join(" • ");
-const shortDesc = truncateAtWord(latest.desc, 195);
+function formatOfflineDate(iso) {
+  if (!iso) return "";
+  try {
+    return new Date(iso).toLocaleString("ru-RU", {
+      day: "2-digit",
+      month: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  } catch (_) {
+    return "";
+  }
+}
 
-slot.innerHTML = `
-<section class="featured-issue-banner" aria-label="Свежий выпуск номера">
-<div class="featured-issue-content">
-<div class="featured-issue-eyebrow">
-<span class="featured-pill">★ Свежий номер</span>
-<span class="featured-meta">${metaBadge}</span>
-</div>
-<h2 class="featured-issue-title">${latest.title}</h2>
-${shortDesc ? `<p class="featured-issue-desc">${shortDesc}</p>` : ""}
-</div>
-<div class="featured-issue-actions" id="featuredIssueActions"></div>
-</section>
-`;
+async function refreshOfflineStatus() {
+  let count = 0;
+  try {
+    if ("caches" in window) {
+      const has = await caches.has(OFFLINE_CACHE_NAME);
+      if (has) {
+        const cache = await caches.open(OFFLINE_CACHE_NAME);
+        const keys = await cache.keys();
+        count = keys.length;
+      }
+    }
+  } catch (_) {}
+  offlineState.cacheCount = count;
+  renderFeaturedIssue();
+  if (authState.activeTab === "settings" && document.getElementById("authModal")?.classList.contains("open")) {
+    renderAuthModalContent();
+  }
+  return count;
+}
 
-const actionsEl = document.getElementById("featuredIssueActions");
+function updateOfflineUiViews() {
+  renderFeaturedIssue();
+  if (authState.activeTab === "settings" && document.getElementById("authModal")?.classList.contains("open")) {
+    renderAuthModalContent();
+  }
+}
 
-const readBtn = document.createElement("button");
-readBtn.type = "button";
-readBtn.className = "featured-btn primary";
-readBtn.textContent = "Читать выпуск →";
-readBtn.onclick = () => openPdfReader(latest.title, latest.link, slug);
-actionsEl.appendChild(readBtn);
+async function sendSwOfflineMessage(payload, onProgress) {
+  if (!("serviceWorker" in navigator)) return null;
+  let reg = null;
+  try {
+    reg = await navigator.serviceWorker.getRegistration();
+  } catch (_) {}
+  const worker = navigator.serviceWorker.controller || reg?.active || reg?.waiting;
+  if (!worker) return null;
 
-const shareBtn = document.createElement("button");
-shareBtn.type = "button";
-shareBtn.className = "featured-btn secondary";
-shareBtn.textContent = "Поделиться";
-shareBtn.onclick = () => copyShareUrlToClipboard(slug, shareBtn, "Поделиться");
-actionsEl.appendChild(shareBtn);
+  return new Promise((resolve) => {
+    const channel = new MessageChannel();
+    const timeoutId = setTimeout(() => resolve(null), 45000);
+    channel.port1.onmessage = (event) => {
+      const msg = event.data || {};
+      if (msg.type === "ATO_OFFLINE_PROGRESS") {
+        if (onProgress) onProgress(msg);
+      } else {
+        clearTimeout(timeoutId);
+        resolve(msg);
+      }
+    };
+    worker.postMessage(payload, [channel.port2]);
+  });
+}
 
-const allBtn = document.createElement("button");
-allBtn.type = "button";
-allBtn.className = "featured-btn ghost";
-allBtn.textContent = `Все выпуски (${allIssues.length})`;
-allBtn.onclick = () => {
-const issuesTab = document.querySelector('#mainTabs [data-mode="ISSUES"]');
-if (issuesTab) issuesTab.click();
-document.getElementById("mainTabs")?.scrollIntoView({ behavior: "smooth", block: "start" });
-};
-actionsEl.appendChild(allBtn);
+async function cacheUrlsDirectFallback(urls, onProgress) {
+  if (!("caches" in window)) return { total: 0, savedCount: 0, cachedEntries: 0 };
+  const cache = await caches.open(OFFLINE_CACHE_NAME);
+  const uniqueUrls = Array.from(new Set(urls.filter(Boolean)));
+  const total = uniqueUrls.length;
+  let done = 0;
+  let savedCount = 0;
+
+  for (const rawUrl of uniqueUrls) {
+    let ok = false;
+    try {
+      const targetUrl = new URL(rawUrl, window.location.href);
+      const isSameOrigin = targetUrl.origin === window.location.origin;
+      try {
+        const res = await fetch(targetUrl.href, isSameOrigin ? { cache: "no-store" } : { mode: "cors" });
+        if (res && (res.ok || res.type === "opaque")) {
+          await cache.put(targetUrl.href, res.clone());
+          ok = true;
+        }
+      } catch (_) {
+        if (!isSameOrigin) {
+          const opaqueRes = await fetch(targetUrl.href, { mode: "no-cors" });
+          if (opaqueRes) {
+            await cache.put(targetUrl.href, opaqueRes.clone());
+            ok = true;
+          }
+        }
+      }
+    } catch (_) {
+      ok = false;
+    }
+    done += 1;
+    if (ok) savedCount += 1;
+    if (onProgress) onProgress({ done, total, savedCount, ok });
+  }
+  const allKeys = await cache.keys();
+  return { total, savedCount, cachedEntries: allKeys.length };
+}
+
+function buildOfflineTargetUrls() {
+  const urls = [
+    "./",
+    "./index.html",
+    "./style.css?v=20261220-7",
+    "./app.js?v=20261220-7",
+    "./data/quiz.json",
+    "./logo.png",
+    "./icon-192.png",
+    "./icon-512.png",
+    "./manifest.json",
+    ARTICLES_CSV_URL,
+    ISSUES_CSV_URL,
+    NIGUNIM_CSV_URL,
+    PATRONS_CSV_URL,
+    NEWS_CSV_URL,
+    QUOTES_CSV_URL,
+    QUIZZES_CSV_URL,
+  ];
+
+  const latestIssue = allIssues.find(item => sanitizeUrl(item.link));
+  if (latestIssue) {
+    const safeIssueUrl = sanitizeUrl(latestIssue.link);
+    if (safeIssueUrl) {
+      urls.push(safeIssueUrl);
+      const embedUrl = getEmbedPdfUrl(safeIssueUrl);
+      if (embedUrl) urls.push(embedUrl);
+    }
+  }
+
+  allArticles.slice(0, 4).forEach(art => {
+    const safeUrl = sanitizeUrl(art.link);
+    if (safeUrl) urls.push(safeUrl);
+  });
+
+  return Array.from(new Set(urls.filter(Boolean)));
+}
+
+async function startSaveOffline() {
+  if (offlineState.saving) return;
+  const urls = buildOfflineTargetUrls();
+  offlineState.saving = true;
+  offlineState.done = 0;
+  offlineState.total = urls.length;
+  offlineState.savedCount = 0;
+  updateOfflineUiViews();
+
+  const onProgress = (msg) => {
+    offlineState.done = Number(msg.done || 0);
+    offlineState.total = Number(msg.total || urls.length);
+    offlineState.savedCount = Number(msg.savedCount || 0);
+    updateOfflineUiViews();
+  };
+
+  try {
+    let summary = await sendSwOfflineMessage({ type: "ATO_SAVE_OFFLINE", urls }, onProgress);
+    if (!summary || !summary.ok) {
+      summary = await cacheUrlsDirectFallback(urls, onProgress);
+    }
+
+    const latestIssue = allIssues.find(item => sanitizeUrl(item.link));
+    const finalCount = summary?.cachedEntries || summary?.savedCount || offlineState.savedCount;
+    offlineState.cacheCount = finalCount;
+    writeJsonStorage(OFFLINE_META_STORAGE_KEY, {
+      savedAt: new Date().toISOString(),
+      issueId: latestIssue ? latestIssue.id : null,
+      issueTitle: latestIssue ? latestIssue.title : "Статьи и база АТО",
+      savedCount: summary?.savedCount || offlineState.savedCount,
+      totalCount: summary?.total || urls.length,
+    });
+    showAtoToast("Сохранено офлайн («В дорогу») ✓");
+  } catch (err) {
+    showAtoToast("Не удалось сохранить все файлы офлайн");
+  } finally {
+    offlineState.saving = false;
+    await refreshOfflineStatus();
+  }
+}
+
+async function clearOfflineCache() {
+  if (offlineState.saving) return;
+  try {
+    await sendSwOfflineMessage({ type: "ATO_CLEAR_OFFLINE" });
+    if ("caches" in window) {
+      await caches.delete(OFFLINE_CACHE_NAME);
+    }
+    try { localStorage.removeItem(OFFLINE_META_STORAGE_KEY); } catch (_) {}
+    offlineState.cacheCount = 0;
+    offlineState.done = 0;
+    offlineState.total = 0;
+    offlineState.savedCount = 0;
+    updateOfflineUiViews();
+    showAtoToast("Офлайн-кэш очищен");
+  } catch (_) {
+    showAtoToast("Не удалось очистить офлайн-кэш");
+  }
+}
+
+function getOfflineStatusInfo() {
+  const meta = getOfflineMeta();
+  const isSaved = Boolean(meta && (offlineState.cacheCount > 0 || !("caches" in window)));
+  return { meta, isSaved };
+}
+
+function renderFeaturedIssue() {
+  const slot = document.getElementById("featuredIssueSlot");
+  if (!slot) return;
+  const latest = allIssues.find(item => sanitizeUrl(item.link));
+  if (!latest) {
+    slot.innerHTML = "";
+    return;
+  }
+
+  const slug = `issue-${latest.id}`;
+  const metaBadge = [latest.type || "Выпуск", latest.period].filter(Boolean).join(" • ");
+  const shortDesc = truncateAtWord(latest.desc, 165);
+
+  slot.innerHTML = `
+    <section class="featured-issue-banner" aria-label="Свежий выпуск номера">
+      <div class="featured-issue-content">
+        <div class="featured-issue-eyebrow">
+          <span class="featured-pill">★ Свежий номер</span>
+          <span class="featured-meta">${metaBadge}</span>
+        </div>
+        <h2 class="featured-issue-title">${latest.title}</h2>
+        ${shortDesc ? `<p class="featured-issue-desc">${shortDesc}</p>` : ""}
+      </div>
+      <div class="featured-issue-actions" id="featuredIssueActions"></div>
+    </section>
+  `;
+
+  const actionsEl = document.getElementById("featuredIssueActions");
+
+  const readBtn = document.createElement("button");
+  readBtn.type = "button";
+  readBtn.className = "featured-btn primary";
+  readBtn.textContent = "Читать выпуск →";
+  readBtn.onclick = () => openPdfReader(latest.title, latest.link, slug);
+  actionsEl.appendChild(readBtn);
+
+  const { meta, isSaved } = getOfflineStatusInfo();
+  const offlineBtn = document.createElement("button");
+  offlineBtn.type = "button";
+  offlineBtn.className = isSaved ? "featured-btn secondary is-offline-saved" : "featured-btn secondary";
+  offlineBtn.disabled = offlineState.saving;
+  if (offlineState.saving) {
+    offlineBtn.textContent = `В дорогу: ${offlineState.done}/${offlineState.total}...`;
+  } else if (isSaved) {
+    offlineBtn.textContent = "✓ Сохранено офлайн";
+    offlineBtn.title = meta?.savedAt ? `Обновлено ${formatOfflineDate(meta.savedAt)}. Нажмите, чтобы обновить кэш.` : "Нажмите, чтобы обновить офлайн-кэш";
+  } else {
+    offlineBtn.textContent = "Сохранить офлайн";
+    offlineBtn.title = "Сохранить выпуск и статьи в дорогу (без интернета)";
+  }
+  offlineBtn.onclick = () => startSaveOffline();
+  actionsEl.appendChild(offlineBtn);
+
+  const allBtn = document.createElement("button");
+  allBtn.type = "button";
+  allBtn.className = "featured-btn ghost";
+  allBtn.textContent = `Все выпуски (${allIssues.length})`;
+  allBtn.onclick = () => {
+    navigateToMode("READ", { readKind: "ISSUES" });
+    document.getElementById("mainTabs")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+  actionsEl.appendChild(allBtn);
+
+  const shareBtn = document.createElement("button");
+  shareBtn.type = "button";
+  shareBtn.className = "featured-btn icon-only";
+  shareBtn.dataset.compact = "1";
+  shareBtn.title = "Скопировать ссылку на выпуск";
+  shareBtn.setAttribute("aria-label", "Скопировать ссылку на свежий выпуск");
+  shareBtn.textContent = "🔗";
+  shareBtn.onclick = () => copyShareUrlToClipboard(slug, shareBtn, "🔗");
+  actionsEl.appendChild(shareBtn);
 }
 const HEBREW_MONTHS_RU = {
   nisan: "Нисана", iyyar: "Ияра", sivan: "Сивана", tamuz: "Тамуза",
@@ -845,13 +1209,12 @@ async function renderCalendarContextWidget() {
       jumpBtn.className = "calendar-strip-jump";
       jumpBtn.textContent = `К материалам: ${jumpLabel} (${jumpKeys.size}) →`;
       jumpBtn.onclick = () => {
-        currentMode = "ARTICLES";
-        currentRubric = "ALL";
-        currentAuthor = "ALL";
-        currentCalendarFilter = { label: jumpLabel, keys: jumpKeys };
-        setActiveButton(document.querySelector('#mainTabs [data-mode="ARTICLES"]'));
-        renderRubricSubBar(allArticles);
-        renderContent();
+        navigateToMode("READ", {
+          readKind: "ARTICLES",
+          rubric: "ALL",
+          author: "ALL",
+          calendarFilter: { label: jumpLabel, keys: jumpKeys }
+        });
         document.getElementById("mainTabs")?.scrollIntoView({ behavior: "smooth", block: "start" });
       };
       gridEl.appendChild(jumpBtn);
@@ -1545,6 +1908,558 @@ function parseNigunCategory(rawCat) {
   };
 }
 
+// ================= МОИ ПЛЕЙЛИСТЫ НИГУНОВ (localStorage) =================
+function getPlaylistsState() {
+  const parsed = readJsonStorage(PLAYLISTS_STORAGE_KEY, null);
+  const rawList = Array.isArray(parsed?.playlists) ? parsed.playlists : (Array.isArray(parsed) ? parsed : []);
+  const clean = rawList
+    .filter(p => p && typeof p.id === "string" && typeof p.name === "string")
+    .map(p => ({
+      id: p.id,
+      name: p.name.trim() || "Без названия",
+      trackKeys: Array.isArray(p.trackKeys) ? Array.from(new Set(p.trackKeys.filter(Boolean))) : [],
+      updatedAt: p.updatedAt || "",
+    }));
+  return { playlists: clean };
+}
+
+function savePlaylistsState(playlists) {
+  writeJsonStorage(PLAYLISTS_STORAGE_KEY, { playlists });
+}
+
+function createPlaylist(name) {
+  const cleanName = (name || "").trim().slice(0, 60);
+  if (!cleanName) return null;
+  const { playlists } = getPlaylistsState();
+  const id = `pl-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  const created = { id, name: cleanName, trackKeys: [], updatedAt: new Date().toISOString() };
+  playlists.push(created);
+  savePlaylistsState(playlists);
+  currentSelectedPlaylistId = id;
+  return created;
+}
+
+function renamePlaylist(playlistId, nextName) {
+  const cleanName = (nextName || "").trim().slice(0, 60);
+  if (!cleanName) return false;
+  const { playlists } = getPlaylistsState();
+  const target = playlists.find(p => p.id === playlistId);
+  if (!target) return false;
+  target.name = cleanName;
+  target.updatedAt = new Date().toISOString();
+  savePlaylistsState(playlists);
+  return true;
+}
+
+function deletePlaylist(playlistId) {
+  const { playlists } = getPlaylistsState();
+  const next = playlists.filter(p => p.id !== playlistId);
+  savePlaylistsState(next);
+  if (currentSelectedPlaylistId === playlistId) {
+    currentSelectedPlaylistId = next[0]?.id || "";
+  }
+}
+
+function toggleTrackInPlaylist(playlistId, trackKey) {
+  if (!trackKey) return false;
+  const { playlists } = getPlaylistsState();
+  const target = playlists.find(p => p.id === playlistId);
+  if (!target) return false;
+  const exists = target.trackKeys.includes(trackKey);
+  target.trackKeys = exists
+    ? target.trackKeys.filter(k => k !== trackKey)
+    : [...target.trackKeys, trackKey];
+  target.updatedAt = new Date().toISOString();
+  savePlaylistsState(playlists);
+  return !exists;
+}
+
+function removeTrackFromPlaylist(playlistId, trackKey) {
+  const { playlists } = getPlaylistsState();
+  const target = playlists.find(p => p.id === playlistId);
+  if (!target) return;
+  target.trackKeys = target.trackKeys.filter(k => k !== trackKey);
+  target.updatedAt = new Date().toISOString();
+  savePlaylistsState(playlists);
+}
+
+function setAudioShuffleState(enabled) {
+  isShuffleMode = Boolean(enabled);
+  const shuffleBtn = document.getElementById("nigunShuffleBtn");
+  if (shuffleBtn) {
+    shuffleBtn.classList.toggle("active", isShuffleMode);
+    shuffleBtn.title = isShuffleMode ? "Перемешивание: вкл" : "Перемешать";
+  }
+}
+
+function ensurePlaylistPickerModal() {
+  let modal = document.getElementById("playlistPickerModal");
+  if (modal) return modal;
+
+  modal = document.createElement("div");
+  modal.id = "playlistPickerModal";
+  modal.className = "auth-modal playlist-picker-modal";
+  modal.setAttribute("role", "dialog");
+  modal.setAttribute("aria-modal", "true");
+  modal.setAttribute("aria-labelledby", "playlistPickerTitle");
+  modal.innerHTML = `
+    <div class="auth-dialog playlist-picker-dialog">
+      <div class="legal-toolbar">
+        <div class="legal-title-wrap">
+          <span class="diamond"></span>
+          <h2 class="legal-title" id="playlistPickerTitle">Добавить в плейлист</h2>
+        </div>
+        <button type="button" id="playlistPickerCloseBtn" class="pdf-close-btn" aria-label="Закрыть окно">✕</button>
+      </div>
+      <div class="auth-body" id="playlistPickerBody"></div>
+    </div>
+  `;
+  document.body.appendChild(modal);
+
+  const closePicker = () => {
+    modal.classList.remove("open");
+    document.body.style.overflow = "";
+  };
+  modal.querySelector("#playlistPickerCloseBtn")?.addEventListener("click", closePicker);
+  modal.addEventListener("click", (e) => {
+    if (e.target === modal) closePicker();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && modal.classList.contains("open")) closePicker();
+  });
+
+  return modal;
+}
+
+function openPlaylistPickerModal(track) {
+  if (!track || !track.key) return;
+  const modal = ensurePlaylistPickerModal();
+  const bodyEl = modal.querySelector("#playlistPickerBody");
+
+  const renderPickerBody = () => {
+    const { playlists } = getPlaylistsState();
+    bodyEl.innerHTML = "";
+
+    const trackTitle = document.createElement("div");
+    trackTitle.className = "playlist-picker-track-name";
+    trackTitle.textContent = track.title;
+    bodyEl.appendChild(trackTitle);
+
+    const listEl = document.createElement("div");
+    listEl.className = "playlist-picker-list";
+
+    if (playlists.length === 0) {
+      const emptyNote = document.createElement("div");
+      emptyNote.className = "playlist-picker-empty";
+      emptyNote.textContent = "Пока нет плейлистов — создайте первый ниже.";
+      listEl.appendChild(emptyNote);
+    } else {
+      playlists.forEach(pl => {
+        const added = pl.trackKeys.includes(track.key);
+        const itemBtn = document.createElement("button");
+        itemBtn.type = "button";
+        itemBtn.className = added ? "playlist-pick-row active" : "playlist-pick-row";
+
+        const left = document.createElement("span");
+        left.className = "playlist-pick-name";
+        left.textContent = pl.name;
+
+        const right = document.createElement("span");
+        right.className = "playlist-pick-meta";
+        right.textContent = added ? `✓ Добавлен (${pl.trackKeys.length})` : `${pl.trackKeys.length} трек.`;
+
+        itemBtn.append(left, right);
+        itemBtn.onclick = () => {
+          const nowAdded = toggleTrackInPlaylist(pl.id, track.key);
+          showAtoToast(nowAdded ? `Добавлено в «${pl.name}»` : `Убрано из «${pl.name}»`);
+          renderPickerBody();
+          if (currentMode === "NIGUNIM") renderContent();
+        };
+        listEl.appendChild(itemBtn);
+      });
+    }
+    bodyEl.appendChild(listEl);
+
+    const createForm = document.createElement("form");
+    createForm.className = "playlist-create-inline";
+    const nameInput = document.createElement("input");
+    nameInput.type = "text";
+    nameInput.className = "auth-input";
+    nameInput.maxLength = 60;
+    nameInput.placeholder = "Название нового плейлиста...";
+    const createBtn = document.createElement("button");
+    createBtn.type = "submit";
+    createBtn.className = "quote-btn primary";
+    createBtn.textContent = "+ Создать и добавить";
+
+    createForm.onsubmit = (e) => {
+      e.preventDefault();
+      const created = createPlaylist(nameInput.value);
+      if (!created) return;
+      toggleTrackInPlaylist(created.id, track.key);
+      showAtoToast(`Создан плейлист «${created.name}» ✓`);
+      renderPickerBody();
+      if (currentMode === "NIGUNIM") renderContent();
+    };
+    createForm.append(nameInput, createBtn);
+    bodyEl.appendChild(createForm);
+  };
+
+  renderPickerBody();
+  modal.classList.add("open");
+  document.body.style.overflow = "hidden";
+}
+
+function buildNigunRowElement(item, index, playQueue, options = {}) {
+  const row = document.createElement("div");
+  row.className = "nigun-row";
+  row.dataset.trackKey = item.key;
+
+  if (item.key === currentTrackKey) {
+    row.classList.add("active-track");
+    if (!nigunAudio.paused) row.classList.add("playing");
+  }
+
+  const playBtn = document.createElement("button");
+  playBtn.type = "button";
+  playBtn.className = "nigun-row-play";
+  playBtn.setAttribute("aria-label", `Слушать ${item.title}`);
+  playBtn.textContent = (item.key === currentTrackKey && !nigunAudio.paused) ? "❚❚" : "▶";
+  playBtn.onclick = () => {
+    if (item.key === currentTrackKey && nigunAudio.src) {
+      if (nigunAudio.paused) {
+        nigunAudio.play();
+      } else {
+        nigunAudio.pause();
+      }
+      const barBtn = document.getElementById("nigunPlayPauseBtn");
+      if (barBtn) barBtn.textContent = nigunAudio.paused ? "▶" : "❚❚";
+      updateActiveTrackHighlight();
+    } else {
+      playNigunFromList(item, playQueue);
+    }
+  };
+
+  const numEl = document.createElement("span");
+  numEl.className = "nigun-row-num";
+  numEl.textContent = String(index + 1).padStart(2, "0");
+
+  const infoWrap = document.createElement("div");
+  infoWrap.className = "nigun-row-info";
+  infoWrap.onclick = () => playNigunFromList(item, playQueue);
+
+  const titleEl = document.createElement("div");
+  titleEl.className = "nigun-row-title";
+  titleEl.textContent = item.title;
+  infoWrap.appendChild(titleEl);
+
+  const tagLabel = options.showFullTag
+    ? (item.subCategory ? `${item.collection} • ${item.subCategory}` : item.collection)
+    : (item.subCategory || item.collection);
+  if (tagLabel) {
+    const subMeta = document.createElement("div");
+    subMeta.className = "nigun-row-submeta";
+    subMeta.textContent = tagLabel;
+    infoWrap.appendChild(subMeta);
+  }
+
+  const actionsWrap = document.createElement("div");
+  actionsWrap.className = "nigun-row-actions";
+
+  const resolvedArticle = resolveNigunArticle(item);
+  if (resolvedArticle) {
+    const artBtn = document.createElement("button");
+    artBtn.type = "button";
+    artBtn.className = "nigun-row-article";
+    artBtn.title = `Читать статью: ${resolvedArticle.title}`;
+    artBtn.textContent = "Статья";
+    artBtn.onclick = (e) => {
+      e.stopPropagation();
+      openPdfReader(resolvedArticle.title, resolvedArticle.url, resolvedArticle.slug);
+    };
+    actionsWrap.appendChild(artBtn);
+  }
+
+  const addPlBtn = document.createElement("button");
+  addPlBtn.type = "button";
+  addPlBtn.className = "nigun-icon-action";
+  addPlBtn.title = "Добавить в плейлист";
+  addPlBtn.setAttribute("aria-label", `Добавить ${item.title} в плейлист`);
+  addPlBtn.textContent = "+";
+  addPlBtn.onclick = (e) => {
+    e.stopPropagation();
+    openPlaylistPickerModal(item);
+  };
+  actionsWrap.appendChild(addPlBtn);
+
+  const bookmarked = isNigunBookmarked(item);
+  const favBtn = document.createElement("button");
+  favBtn.type = "button";
+  favBtn.className = bookmarked ? "bookmark-btn nigun-row-bookmark active" : "bookmark-btn nigun-row-bookmark";
+  favBtn.title = bookmarked ? "Убрать из избранного" : "В избранное";
+  favBtn.setAttribute("aria-label", bookmarked ? `Убрать ${item.title} из избранного` : `Добавить ${item.title} в избранное`);
+  favBtn.setAttribute("aria-pressed", bookmarked ? "true" : "false");
+  favBtn.textContent = bookmarked ? "★" : "☆";
+  favBtn.onclick = (e) => {
+    e.stopPropagation();
+    toggleNigunBookmark(item);
+    renderContent();
+  };
+  actionsWrap.appendChild(favBtn);
+
+  const shareBtn = document.createElement("button");
+  shareBtn.type = "button";
+  shareBtn.className = "nigun-row-share compact-icon-btn";
+  shareBtn.dataset.compact = "1";
+  shareBtn.title = "Скопировать ссылку на нигун";
+  shareBtn.setAttribute("aria-label", `Скопировать ссылку на нигун ${item.title}`);
+  shareBtn.textContent = "🔗";
+  shareBtn.onclick = (e) => {
+    e.stopPropagation();
+    copyShareUrlToClipboard(item.key, shareBtn, "🔗");
+  };
+  actionsWrap.appendChild(shareBtn);
+
+  const resolvedSrc = resolveAudioSrc(item.audio);
+  if (resolvedSrc) {
+    const dlLink = document.createElement("a");
+    dlLink.href = resolvedSrc;
+    dlLink.setAttribute("download", `${item.title.replace(/[\\/:*?"<>|]/g, "_")}.mp3`);
+    dlLink.className = "nigun-row-dl";
+    dlLink.title = "Скачать MP3";
+    dlLink.setAttribute("aria-label", `Скачать ${item.title}`);
+    dlLink.textContent = "⬇";
+    dlLink.onclick = (e) => e.stopPropagation();
+    actionsWrap.appendChild(dlLink);
+  }
+
+  if (options.playlistId) {
+    const rmBtn = document.createElement("button");
+    rmBtn.type = "button";
+    rmBtn.className = "nigun-icon-action danger";
+    rmBtn.title = "Убрать из плейлиста";
+    rmBtn.setAttribute("aria-label", `Убрать ${item.title} из плейлиста`);
+    rmBtn.textContent = "✕";
+    rmBtn.onclick = (e) => {
+      e.stopPropagation();
+      removeTrackFromPlaylist(options.playlistId, item.key);
+      showAtoToast("Трек убран из плейлиста");
+      renderContent();
+    };
+    actionsWrap.appendChild(rmBtn);
+  }
+
+  row.append(playBtn, numEl, infoWrap, actionsWrap);
+  return row;
+}
+
+let playlistRenameId = "";
+let playlistDeleteConfirmId = "";
+
+function renderPlaylistsView(area, enriched) {
+  const { playlists } = getPlaylistsState();
+  if (playlists.length > 0 && !playlists.some(p => p.id === currentSelectedPlaylistId)) {
+    currentSelectedPlaylistId = playlists[0].id;
+  }
+
+  const shell = document.createElement("div");
+  shell.className = "playlists-shell";
+
+  const topCreator = document.createElement("form");
+  topCreator.className = "playlist-create-bar";
+  const nameInput = document.createElement("input");
+  nameInput.type = "text";
+  nameInput.className = "auth-input";
+  nameInput.maxLength = 60;
+  nameInput.placeholder = "Новый плейлист (например: В дорогу или На шабат-моцей)...";
+  const addBtn = document.createElement("button");
+  addBtn.type = "submit";
+  addBtn.className = "quote-btn primary";
+  addBtn.textContent = "+ Создать плейлист";
+
+  topCreator.onsubmit = (e) => {
+    e.preventDefault();
+    const created = createPlaylist(nameInput.value);
+    if (!created) {
+      showAtoToast("Введите название плейлиста");
+      return;
+    }
+    nameInput.value = "";
+    showAtoToast(`Плейлист «${created.name}» создан ✓`);
+    renderContent();
+  };
+  topCreator.append(nameInput, addBtn);
+  shell.appendChild(topCreator);
+
+  if (playlists.length === 0) {
+    const emptyBox = document.createElement("div");
+    emptyBox.className = "status-box";
+    emptyBox.textContent = "У вас пока нет плейлистов. Создайте первый выше или нажмите «+» на любом треке во вкладке «Все треки».";
+    shell.appendChild(emptyBox);
+    area.appendChild(shell);
+    return;
+  }
+
+  const pillsRow = document.createElement("div");
+  pillsRow.className = "sub-filters";
+  playlists.forEach(pl => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = pl.id === currentSelectedPlaylistId ? "sub-btn active" : "sub-btn";
+    btn.textContent = `${pl.name} (${pl.trackKeys.length})`;
+    btn.onclick = () => {
+      currentSelectedPlaylistId = pl.id;
+      playlistRenameId = "";
+      playlistDeleteConfirmId = "";
+      renderContent();
+    };
+    pillsRow.appendChild(btn);
+  });
+  shell.appendChild(pillsRow);
+
+  const selected = playlists.find(p => p.id === currentSelectedPlaylistId) || playlists[0];
+  const byKey = new Map(enriched.map(t => [t.key, t]));
+  const playlistTracks = selected.trackKeys.map(k => byKey.get(k)).filter(Boolean);
+
+  const plCard = document.createElement("section");
+  plCard.className = "playlist-active-card";
+
+  const plHeader = document.createElement("div");
+  plHeader.className = "playlist-active-header";
+
+  if (playlistRenameId === selected.id) {
+    const renameForm = document.createElement("form");
+    renameForm.className = "playlist-rename-form";
+    const rInput = document.createElement("input");
+    rInput.type = "text";
+    rInput.className = "auth-input";
+    rInput.maxLength = 60;
+    rInput.value = selected.name;
+    const rSave = document.createElement("button");
+    rSave.type = "submit";
+    rSave.className = "quote-btn primary";
+    rSave.textContent = "Сохранить";
+    const rCancel = document.createElement("button");
+    rCancel.type = "button";
+    rCancel.className = "quote-btn";
+    rCancel.textContent = "Отмена";
+    rCancel.onclick = () => {
+      playlistRenameId = "";
+      renderContent();
+    };
+    renameForm.onsubmit = (e) => {
+      e.preventDefault();
+      if (renamePlaylist(selected.id, rInput.value)) {
+        playlistRenameId = "";
+        showAtoToast("Название обновлено ✓");
+        renderContent();
+      }
+    };
+    renameForm.append(rInput, rSave, rCancel);
+    plHeader.appendChild(renameForm);
+  } else {
+    const titleWrap = document.createElement("div");
+    titleWrap.className = "playlist-title-meta";
+    const titleEl = document.createElement("h3");
+    titleEl.className = "playlist-active-title";
+    titleEl.textContent = selected.name;
+    const countEl = document.createElement("span");
+    countEl.className = "playlist-active-count";
+    countEl.textContent = `Треков: ${playlistTracks.length}`;
+    titleWrap.append(titleEl, countEl);
+
+    const plActions = document.createElement("div");
+    plActions.className = "playlist-active-actions";
+
+    if (playlistTracks.length > 0) {
+      const playSeqBtn = document.createElement("button");
+      playSeqBtn.type = "button";
+      playSeqBtn.className = "quote-btn primary";
+      playSeqBtn.textContent = "▶ По очереди";
+      playSeqBtn.onclick = () => {
+        setAudioShuffleState(false);
+        playNigunFromList(playlistTracks[0], playlistTracks);
+      };
+
+      const playShufBtn = document.createElement("button");
+      playShufBtn.type = "button";
+      playShufBtn.className = "quote-btn";
+      playShufBtn.textContent = "⇄ Случайный порядок";
+      playShufBtn.onclick = () => {
+        setAudioShuffleState(true);
+        const rndIdx = Math.floor(Math.random() * playlistTracks.length);
+        playNigunFromList(playlistTracks[rndIdx], playlistTracks);
+      };
+
+      plActions.append(playSeqBtn, playShufBtn);
+    }
+
+    const renameBtn = document.createElement("button");
+    renameBtn.type = "button";
+    renameBtn.className = "quote-btn";
+    renameBtn.textContent = "Переименовать";
+    renameBtn.onclick = () => {
+      playlistRenameId = selected.id;
+      playlistDeleteConfirmId = "";
+      renderContent();
+    };
+    plActions.appendChild(renameBtn);
+
+    if (playlistDeleteConfirmId === selected.id) {
+      const confirmDelBtn = document.createElement("button");
+      confirmDelBtn.type = "button";
+      confirmDelBtn.className = "quote-btn auth-danger-solid-btn";
+      confirmDelBtn.textContent = "Удалить?";
+      confirmDelBtn.onclick = () => {
+        deletePlaylist(selected.id);
+        playlistDeleteConfirmId = "";
+        showAtoToast("Плейлист удалён");
+        renderContent();
+      };
+      const cancelDelBtn = document.createElement("button");
+      cancelDelBtn.type = "button";
+      cancelDelBtn.className = "quote-btn";
+      cancelDelBtn.textContent = "Отмена";
+      cancelDelBtn.onclick = () => {
+        playlistDeleteConfirmId = "";
+        renderContent();
+      };
+      plActions.append(confirmDelBtn, cancelDelBtn);
+    } else {
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "quote-btn auth-danger-btn";
+      delBtn.textContent = "Удалить";
+      delBtn.onclick = () => {
+        playlistDeleteConfirmId = selected.id;
+        renderContent();
+      };
+      plActions.appendChild(delBtn);
+    }
+
+    plHeader.append(titleWrap, plActions);
+  }
+
+  plCard.appendChild(plHeader);
+
+  if (playlistTracks.length === 0) {
+    const emptyPl = document.createElement("div");
+    emptyPl.className = "status-box";
+    emptyPl.textContent = "В этом плейлисте пока пусто. Добавьте треки кнопкой «+» в списке нигунов.";
+    plCard.appendChild(emptyPl);
+  } else {
+    const listWrap = document.createElement("div");
+    listWrap.className = "nigun-list";
+    playlistTracks.forEach((item, idx) => {
+      listWrap.appendChild(buildNigunRowElement(item, idx, playlistTracks, { showFullTag: true, playlistId: selected.id }));
+    });
+    plCard.appendChild(listWrap);
+  }
+
+  shell.appendChild(plCard);
+  area.appendChild(shell);
+}
+
 function renderNigunimSection(area, query) {
   area.innerHTML = "";
 
@@ -1557,95 +2472,119 @@ function renderNigunimSection(area, query) {
     };
   });
 
+  const playlistsCount = getPlaylistsState().playlists.length;
+  const favNigunCount = enriched.filter(isNigunBookmarked).length;
+
+  // Верхний компактный переключатель: Все треки | Мои плейлисты | Избранное
+  const topSwitch = document.createElement("div");
+  topSwitch.className = "section-segmented-switch";
+  topSwitch.setAttribute("role", "tablist");
+  topSwitch.setAttribute("aria-label", "Режимы раздела Нигуним");
+
+  [
+    { id: "ALL", label: `Все треки (${enriched.length})` },
+    { id: "PLAYLISTS", label: `Мои плейлисты (${playlistsCount})` },
+    { id: "FAVORITES", label: `★ Избранное (${favNigunCount})` }
+  ].forEach(tab => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = currentNigunTab === tab.id ? "seg-switch-btn active" : "seg-switch-btn";
+    btn.setAttribute("role", "tab");
+    btn.setAttribute("aria-selected", currentNigunTab === tab.id ? "true" : "false");
+    btn.textContent = tab.label;
+    btn.onclick = () => {
+      currentNigunTab = tab.id;
+      renderContent();
+    };
+    topSwitch.appendChild(btn);
+  });
+  area.appendChild(topSwitch);
+
+  if (currentNigunTab === "PLAYLISTS") {
+    renderPlaylistsView(area, enriched);
+    return;
+  }
+
   const collectionCounts = new Map();
   enriched.forEach(item => {
     collectionCounts.set(item.collection, (collectionCounts.get(item.collection) || 0) + 1);
   });
   const collections = [...collectionCounts.keys()];
 
-  if (currentNigunCollection !== "ALL" && currentNigunCollection !== "FAVORITES" && !collectionCounts.has(currentNigunCollection)) {
+  if (currentNigunCollection !== "ALL" && !collectionCounts.has(currentNigunCollection)) {
     currentNigunCollection = "ALL";
     currentNigunCategory = "ALL";
   }
 
-  const favNigunCount = enriched.filter(isNigunBookmarked).length;
+  if (currentNigunTab === "ALL") {
+    const collectionsBar = document.createElement("div");
+    collectionsBar.className = "sub-filters nigun-collections-bar";
 
-  // 1-й уровень: Все нигуним | Нихоах | (будущие сборники) | Избранное
-  const collectionsBar = document.createElement("div");
-  collectionsBar.className = "sub-filters nigun-collections-bar";
-
-  ["ALL", ...collections].forEach(col => {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = currentNigunCollection === col ? "sub-btn active" : "sub-btn";
-    btn.textContent = col === "ALL"
-      ? `Все нигуним (${enriched.length})`
-      : `${col} (${collectionCounts.get(col)})`;
-    btn.onclick = () => {
-      currentNigunCollection = col;
-      currentNigunCategory = "ALL";
-      renderContent();
-    };
-    collectionsBar.appendChild(btn);
-  });
-
-  const favColBtn = document.createElement("button");
-  favColBtn.type = "button";
-  favColBtn.className = currentNigunCollection === "FAVORITES" ? "sub-btn fav-sub-btn active" : "sub-btn fav-sub-btn";
-  favColBtn.textContent = `★ Избранное (${favNigunCount})`;
-  favColBtn.onclick = () => {
-    currentNigunCollection = "FAVORITES";
-    currentNigunCategory = "ALL";
-    renderContent();
-  };
-  collectionsBar.appendChild(favColBtn);
-  area.appendChild(collectionsBar);
-
-  // 2-й уровень: Тома / подкатегории (показывается только внутри выбранного сборника)
-  if (currentNigunCollection !== "ALL" && currentNigunCollection !== "FAVORITES") {
-    const inCollection = enriched.filter(item => item.collection === currentNigunCollection);
-    const uniqueSubCats = [...new Set(inCollection.map(item => item.subCategory).filter(Boolean))]
-      .sort((a, b) => a.localeCompare(b, "ru", { numeric: true }));
-
-    if (uniqueSubCats.length > 0) {
-      if (currentNigunCategory !== "ALL" && !uniqueSubCats.includes(currentNigunCategory)) {
+    ["ALL", ...collections].forEach(col => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = currentNigunCollection === col ? "sub-btn active" : "sub-btn";
+      btn.textContent = col === "ALL"
+        ? "Все сборники"
+        : `${col} (${collectionCounts.get(col)})`;
+      btn.onclick = () => {
+        currentNigunCollection = col;
         currentNigunCategory = "ALL";
+        renderContent();
+      };
+      collectionsBar.appendChild(btn);
+    });
+    area.appendChild(collectionsBar);
+
+    if (currentNigunCollection !== "ALL") {
+      const inCollection = enriched.filter(item => item.collection === currentNigunCollection);
+      const uniqueSubCats = [...new Set(inCollection.map(item => item.subCategory).filter(Boolean))]
+        .sort((a, b) => a.localeCompare(b, "ru", { numeric: true }));
+
+      if (uniqueSubCats.length > 0) {
+        if (currentNigunCategory !== "ALL" && !uniqueSubCats.includes(currentNigunCategory)) {
+          currentNigunCategory = "ALL";
+        }
+
+        const volumesBar = document.createElement("div");
+        volumesBar.className = "sub-filters nigun-volumes-bar";
+
+        ["ALL", ...uniqueSubCats].forEach(sub => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = currentNigunCategory === sub ? "sub-btn active" : "sub-btn";
+          btn.textContent = sub === "ALL" ? `Все тома (${inCollection.length})` : sub;
+          btn.onclick = () => {
+            currentNigunCategory = sub;
+            renderContent();
+          };
+          volumesBar.appendChild(btn);
+        });
+        area.appendChild(volumesBar);
       }
-
-      const volumesBar = document.createElement("div");
-      volumesBar.className = "sub-filters nigun-volumes-bar";
-
-      ["ALL", ...uniqueSubCats].forEach(sub => {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = currentNigunCategory === sub ? "sub-btn active" : "sub-btn";
-        btn.textContent = sub === "ALL" ? `Все тома (${inCollection.length})` : sub;
-        btn.onclick = () => {
-          currentNigunCategory = sub;
-          renderContent();
-        };
-        volumesBar.appendChild(btn);
-      });
-      area.appendChild(volumesBar);
     }
   }
 
   const filtered = enriched.filter(item => {
-    const matchCollection = currentNigunCollection === "ALL"
-      || (currentNigunCollection === "FAVORITES" ? isNigunBookmarked(item) : item.collection === currentNigunCollection);
-    const matchSub = currentNigunCollection === "FAVORITES" || currentNigunCategory === "ALL" || item.subCategory === currentNigunCategory;
+    const matchTab = currentNigunTab === "FAVORITES"
+      ? isNigunBookmarked(item)
+      : (currentNigunCollection === "ALL" || item.collection === currentNigunCollection);
+    const matchSub = currentNigunTab === "FAVORITES"
+      || currentNigunCollection === "ALL"
+      || currentNigunCategory === "ALL"
+      || item.subCategory === currentNigunCategory;
     const matchQuery = !query ||
       item.title.toLowerCase().includes(query) ||
       item.collection.toLowerCase().includes(query) ||
       item.subCategory.toLowerCase().includes(query) ||
       item.category.toLowerCase().includes(query);
-    return matchCollection && matchSub && matchQuery;
+    return matchTab && matchSub && matchQuery;
   });
 
   if (filtered.length === 0) {
     const emptyBox = document.createElement("div");
     emptyBox.className = "status-box";
-    emptyBox.textContent = currentNigunCollection === "FAVORITES"
+    emptyBox.textContent = currentNigunTab === "FAVORITES"
       ? "В избранном пока нет нигунов. Нажмите ☆ рядом с любым нигуном, чтобы сохранить его."
       : "Нигуны по вашему запросу не найдены";
     area.appendChild(emptyBox);
@@ -1657,265 +2596,170 @@ function renderNigunimSection(area, query) {
 
   const countInfo = document.createElement("div");
   countInfo.className = "nigun-count-info";
-  countInfo.textContent = `Найдено нигунов: ${filtered.length}`;
+  countInfo.textContent = `Треков: ${filtered.length}`;
+
+  const playBtns = document.createElement("div");
+  playBtns.className = "nigun-toolbar-actions";
 
   const playAllBtn = document.createElement("button");
   playAllBtn.type = "button";
   playAllBtn.className = "quote-btn primary";
-  playAllBtn.textContent = "▶ Слушать всё подряд";
-  playAllBtn.onclick = () => playNigunFromList(filtered[0], filtered);
+  playAllBtn.textContent = "▶ Слушать всё";
+  playAllBtn.onclick = () => {
+    setAudioShuffleState(false);
+    playNigunFromList(filtered[0], filtered);
+  };
 
-  toolbar.append(countInfo, playAllBtn);
+  const shuffleAllBtn = document.createElement("button");
+  shuffleAllBtn.type = "button";
+  shuffleAllBtn.className = "quote-btn";
+  shuffleAllBtn.textContent = "⇄ Вперемешку";
+  shuffleAllBtn.onclick = () => {
+    setAudioShuffleState(true);
+    const rndIdx = Math.floor(Math.random() * filtered.length);
+    playNigunFromList(filtered[rndIdx], filtered);
+  };
+
+  playBtns.append(playAllBtn, shuffleAllBtn);
+  toolbar.append(countInfo, playBtns);
   area.appendChild(toolbar);
 
   const listWrap = document.createElement("div");
   listWrap.className = "nigun-list";
 
   filtered.forEach((item, index) => {
-    const row = document.createElement("div");
-    row.className = "nigun-row";
-    row.dataset.trackKey = item.key;
-
-    if (item.key === currentTrackKey) {
-      row.classList.add("active-track");
-      if (!nigunAudio.paused) row.classList.add("playing");
-    }
-
-    const playBtn = document.createElement("button");
-    playBtn.type = "button";
-    playBtn.className = "nigun-row-play";
-    playBtn.setAttribute("aria-label", `Слушать ${item.title}`);
-    playBtn.textContent = (item.key === currentTrackKey && !nigunAudio.paused) ? "❚❚" : "▶";
-    playBtn.onclick = () => {
-      if (item.key === currentTrackKey && nigunAudio.src) {
-        if (nigunAudio.paused) {
-          nigunAudio.play();
-        } else {
-          nigunAudio.pause();
-        }
-        const barBtn = document.getElementById("nigunPlayPauseBtn");
-        if (barBtn) barBtn.textContent = nigunAudio.paused ? "▶" : "❚❚";
-        updateActiveTrackHighlight();
-      } else {
-        playNigunFromList(item, filtered);
-      }
-    };
-
-    const numEl = document.createElement("span");
-    numEl.className = "nigun-row-num";
-    numEl.textContent = String(index + 1).padStart(2, "0");
-
-    const infoWrap = document.createElement("div");
-    infoWrap.className = "nigun-row-info";
-    infoWrap.onclick = () => playNigunFromList(item, filtered);
-
-    const titleEl = document.createElement("div");
-    titleEl.className = "nigun-row-title";
-    titleEl.textContent = item.title;
-    infoWrap.appendChild(titleEl);
-
-    const actionsWrap = document.createElement("div");
-    actionsWrap.className = "nigun-row-actions";
-
-    const tagLabel = currentNigunCollection === "ALL"
-      ? (item.subCategory ? `${item.collection} • ${item.subCategory}` : item.collection)
-      : (item.subCategory || item.collection);
-
-    if (tagLabel) {
-      const tagEl = document.createElement("span");
-      tagEl.className = "nigun-row-tag";
-      tagEl.textContent = tagLabel;
-      actionsWrap.appendChild(tagEl);
-    }
-
-    const resolvedArticle = resolveNigunArticle(item);
-    if (resolvedArticle) {
-      const artBtn = document.createElement("button");
-      artBtn.type = "button";
-      artBtn.className = "nigun-row-article";
-      artBtn.title = `Читать статью: ${resolvedArticle.title}`;
-      artBtn.textContent = "Статья →";
-      artBtn.onclick = (e) => {
-        e.stopPropagation();
-        openPdfReader(resolvedArticle.title, resolvedArticle.url, resolvedArticle.slug);
-      };
-      actionsWrap.appendChild(artBtn);
-    }
-
-    const bookmarked = isNigunBookmarked(item);
-    const favBtn = document.createElement("button");
-    favBtn.type = "button";
-    favBtn.className = bookmarked ? "bookmark-btn nigun-row-bookmark active" : "bookmark-btn nigun-row-bookmark";
-    favBtn.title = bookmarked ? "Убрать из избранного" : "В избранное";
-    favBtn.setAttribute("aria-label", bookmarked ? `Убрать ${item.title} из избранного` : `Добавить ${item.title} в избранное`);
-    favBtn.setAttribute("aria-pressed", bookmarked ? "true" : "false");
-    favBtn.textContent = bookmarked ? "★" : "☆";
-    favBtn.onclick = (e) => {
-      e.stopPropagation();
-      toggleNigunBookmark(item);
-      renderContent();
-    };
-    actionsWrap.appendChild(favBtn);
-
-    const shareBtn = document.createElement("button");
-    shareBtn.type = "button";
-    shareBtn.className = "nigun-row-share";
-    shareBtn.title = "Скопировать прямую ссылку на нигун";
-    shareBtn.setAttribute("aria-label", `Скопировать ссылку на нигун ${item.title}`);
-    shareBtn.textContent = "Скопировать ссылку";
-    shareBtn.onclick = (e) => {
-      e.stopPropagation();
-      copyShareUrlToClipboard(item.key, shareBtn, "Скопировать ссылку");
-    };
-    actionsWrap.appendChild(shareBtn);
-
-    const resolvedSrc = resolveAudioSrc(item.audio);
-    if (resolvedSrc) {
-      const dlLink = document.createElement("a");
-      dlLink.href = resolvedSrc;
-      dlLink.setAttribute("download", `${item.title.replace(/[\\/:*?"<>|]/g, "_")}.mp3`);
-      dlLink.className = "nigun-row-dl";
-      dlLink.title = "Скачать MP3";
-      dlLink.textContent = "⬇";
-      dlLink.onclick = (e) => e.stopPropagation();
-      actionsWrap.appendChild(dlLink);
-    }
-
-    row.append(playBtn, numEl, infoWrap, actionsWrap);
-    listWrap.appendChild(row);
+    listWrap.appendChild(buildNigunRowElement(item, index, filtered, {
+      showFullTag: currentNigunTab === "FAVORITES" || currentNigunCollection === "ALL"
+    }));
   });
 
   area.appendChild(listWrap);
 }
 function buildCardElement(item, isIssue, animIndex) {
-const card = document.createElement("article");
-card.className = isIssue ? "card issue-card" : "card";
-card.style.animationDelay = `${Math.min(animIndex * 55, 450)}ms`;
-const itemKey = `${isIssue ? "issue" : "article"}-${item.id}`;
-const slug = getItemDeepSlug(item, isIssue);
-card.dataset.itemKey = itemKey;
-card.dataset.itemSlug = slug;
+  const card = document.createElement("article");
+  card.className = isIssue ? "card issue-card" : "card";
+  card.style.animationDelay = `${Math.min(animIndex * 45, 360)}ms`;
+  const itemKey = `${isIssue ? "issue" : "article"}-${item.id}`;
+  const slug = getItemDeepSlug(item, isIssue);
+  card.dataset.itemKey = itemKey;
+  card.dataset.itemSlug = slug;
 
-const topWrapper = document.createElement("div");
-const cardTop = document.createElement("div");
-cardTop.className = "card-top";
+  const topWrapper = document.createElement("div");
+  const cardTop = document.createElement("div");
+  cardTop.className = "card-top";
 
-const leftSpan = document.createElement("span");
-leftSpan.className = "card-top-badge";
-leftSpan.textContent = isIssue ? (item.type || "Выпуск") : (item.rubric || "Статья");
+  const leftSpan = document.createElement("span");
+  leftSpan.className = "card-top-badge";
+  leftSpan.textContent = isIssue ? (item.type || "Выпуск") : (item.rubric || "Статья");
 
-let rightEl;
-if (!isIssue && item.author) {
-  rightEl = document.createElement("button");
-  rightEl.type = "button";
-  rightEl.className = "card-top-meta author-top-btn";
-  rightEl.title = `Показать все статьи автора: ${item.author}`;
-  rightEl.textContent = item.author;
-  rightEl.onclick = (e) => {
-    e.stopPropagation();
-    filterByAuthor(item.author, true);
-  };
-} else {
-  rightEl = document.createElement("span");
-  rightEl.className = "card-top-meta";
-  rightEl.textContent = isIssue ? (item.period || "") : "";
-}
+  let rightEl;
+  if (!isIssue && item.author) {
+    rightEl = document.createElement("button");
+    rightEl.type = "button";
+    rightEl.className = "card-top-meta author-top-btn";
+    rightEl.title = `Показать все статьи автора: ${item.author}`;
+    rightEl.textContent = item.author;
+    rightEl.onclick = (e) => {
+      e.stopPropagation();
+      filterByAuthor(item.author, true);
+    };
+  } else {
+    rightEl = document.createElement("span");
+    rightEl.className = "card-top-meta";
+    rightEl.textContent = isIssue ? (item.period || "") : "";
+  }
 
-cardTop.append(leftSpan, rightEl);
-const cardBody = document.createElement("div");
-cardBody.className = "card-body";
+  cardTop.append(leftSpan, rightEl);
+  const cardBody = document.createElement("div");
+  cardBody.className = "card-body";
 
-const titleEl = document.createElement("h2");
-titleEl.className = "card-title";
-titleEl.textContent = item.title;
-cardBody.appendChild(titleEl);
+  const titleEl = document.createElement("h2");
+  titleEl.className = "card-title";
+  titleEl.textContent = item.title;
+  cardBody.appendChild(titleEl);
 
-if (item.desc) {
-const descEl = document.createElement("p");
-descEl.className = "card-desc";
-descEl.textContent = item.desc;
-cardBody.appendChild(descEl);
-}
+  const shortMetaOrDesc = item.desc ? truncateAtWord(item.desc, 130) : "";
+  if (shortMetaOrDesc) {
+    const descEl = document.createElement("p");
+    descEl.className = "card-desc";
+    descEl.textContent = shortMetaOrDesc;
+    cardBody.appendChild(descEl);
+  }
 
-topWrapper.append(cardTop, cardBody);
+  topWrapper.append(cardTop, cardBody);
 
-const cardFooter = document.createElement("div");
-cardFooter.className = "card-footer";
+  const cardFooter = document.createElement("div");
+  cardFooter.className = "card-footer";
 
-const actionsRow = document.createElement("div");
-actionsRow.className = "card-footer-actions";
+  const actionsRow = document.createElement("div");
+  actionsRow.className = "card-footer-actions";
 
-const safeLink = sanitizeUrl(item.link);
+  const safeLink = sanitizeUrl(item.link);
+  if (safeLink) {
+    const readBtn = document.createElement("button");
+    readBtn.type = "button";
+    readBtn.className = "read-btn";
+    readBtn.textContent = isIssue ? "Читать выпуск →" : "Читать →";
+    readBtn.onclick = () => openPdfReader(item.title, safeLink, slug);
+    actionsRow.appendChild(readBtn);
+  } else {
+    const stubEl = document.createElement("span");
+    stubEl.className = "read-btn is-stub";
+    stubEl.textContent = "Файл готовится";
+    actionsRow.appendChild(stubEl);
+  }
 
-if (safeLink || !isIssue) {
-const primaryRow = document.createElement("div");
-primaryRow.className = "card-primary-row";
+  const iconCluster = document.createElement("div");
+  iconCluster.className = "card-icon-actions";
 
-if (safeLink) {
-  const readBtn = document.createElement("button");
-  readBtn.type = "button";
-  readBtn.className = "read-btn";
-  readBtn.textContent = isIssue ? "Читать выпуск →" : "Читать материал →";
-  readBtn.onclick = () => openPdfReader(item.title, safeLink, slug);
-  primaryRow.appendChild(readBtn);
+  const safeAudio = !isIssue ? sanitizeUrl(item.audio) : "";
+  if (safeAudio) {
+    const listenBtn = document.createElement("button");
+    listenBtn.type = "button";
+    listenBtn.className = "card-icon-btn";
+    listenBtn.title = "Слушать нигун к статье";
+    listenBtn.setAttribute("aria-label", "Слушать нигун к статье");
+    listenBtn.textContent = "♪";
+    listenBtn.onclick = () => openNigunPlayer(item.title, safeAudio);
+    iconCluster.appendChild(listenBtn);
+  }
 
-  const shareBtn = document.createElement("button");
-  shareBtn.type = "button";
-  shareBtn.className = "card-share-btn";
-  shareBtn.title = "Скопировать прямую ссылку";
-  shareBtn.setAttribute("aria-label", "Скопировать ссылку");
-  shareBtn.textContent = "Скопировать ссылку";
-  shareBtn.onclick = () => copyShareUrlToClipboard(slug, shareBtn, "Скопировать ссылку");
-  primaryRow.appendChild(shareBtn);
-} else {
-  const stubEl = document.createElement("span");
-  stubEl.className = "read-btn";
-  stubEl.style.opacity = "0.5";
-  stubEl.style.cursor = "default";
-  stubEl.textContent = "Файл готовится";
-  primaryRow.appendChild(stubEl);
-}
+  if (!isIssue) {
+    const bookmarked = isArticleBookmarked(item);
+    const favBtn = document.createElement("button");
+    favBtn.type = "button";
+    favBtn.className = bookmarked ? "bookmark-btn card-bookmark-btn card-icon-btn active" : "bookmark-btn card-bookmark-btn card-icon-btn";
+    favBtn.title = bookmarked ? "Убрать из избранного" : "Добавить в избранное";
+    favBtn.setAttribute("aria-label", bookmarked ? "Убрать из избранного" : "Добавить в избранное");
+    favBtn.setAttribute("aria-pressed", bookmarked ? "true" : "false");
+    favBtn.textContent = bookmarked ? "★" : "☆";
+    favBtn.onclick = () => {
+      toggleArticleBookmark(item);
+      renderRubricSubBar(allArticles);
+      renderContent();
+    };
+    iconCluster.appendChild(favBtn);
+  }
 
-if (!isIssue) {
-  const bookmarked = isArticleBookmarked(item);
-  const favBtn = document.createElement("button");
-  favBtn.type = "button";
-  favBtn.className = bookmarked ? "bookmark-btn card-bookmark-btn active" : "bookmark-btn card-bookmark-btn";
-  favBtn.title = bookmarked ? "Убрать из избранного" : "Добавить в избранное";
-  favBtn.setAttribute("aria-label", bookmarked ? "Убрать из избранного" : "Добавить в избранное");
-  favBtn.setAttribute("aria-pressed", bookmarked ? "true" : "false");
-  favBtn.textContent = bookmarked ? "★" : "☆";
-  favBtn.onclick = () => {
-    toggleArticleBookmark(item);
-    renderRubricSubBar(allArticles);
-    renderContent();
-  };
-  primaryRow.appendChild(favBtn);
-}
+  if (safeLink) {
+    const shareBtn = document.createElement("button");
+    shareBtn.type = "button";
+    shareBtn.className = "card-share-btn card-icon-btn";
+    shareBtn.dataset.compact = "1";
+    shareBtn.title = "Скопировать прямую ссылку";
+    shareBtn.setAttribute("aria-label", "Скопировать прямую ссылку");
+    shareBtn.textContent = "🔗";
+    shareBtn.onclick = () => copyShareUrlToClipboard(slug, shareBtn, "🔗");
+    iconCluster.appendChild(shareBtn);
+  }
 
-actionsRow.appendChild(primaryRow);
-} else {
-const stubEl = document.createElement("span");
-stubEl.className = "read-btn";
-stubEl.style.opacity = "0.5";
-stubEl.style.cursor = "default";
-stubEl.textContent = "Файл готовится";
-actionsRow.appendChild(stubEl);
-}
+  if (iconCluster.childElementCount > 0) {
+    actionsRow.appendChild(iconCluster);
+  }
 
-const safeAudio = !isIssue ? sanitizeUrl(item.audio) : "";
-if (safeAudio) {
-const listenBtn = document.createElement("button");
-listenBtn.type = "button";
-listenBtn.className = "listen-btn";
-listenBtn.textContent = "♪ Слушать нигун к статье";
-listenBtn.onclick = () => openNigunPlayer(item.title, safeAudio);
-actionsRow.appendChild(listenBtn);
-}
-
-cardFooter.appendChild(actionsRow);
-card.append(topWrapper, cardFooter);
-return card;
+  cardFooter.appendChild(actionsRow);
+  card.append(topWrapper, cardFooter);
+  return card;
 }
 function renderNewsSection(area, query) {
   area.innerHTML = "";
@@ -2168,16 +3012,117 @@ function renderAboutSection(area) {
   }
 }
 
+function renderSectionBreadcrumb(labelText) {
+  const bar = document.createElement("div");
+  bar.className = "section-breadcrumb-bar";
+  const backBtn = document.createElement("button");
+  backBtn.type = "button";
+  backBtn.className = "quote-btn";
+  backBtn.textContent = "← На Главную";
+  backBtn.onclick = () => navigateToMode("HOME");
+  const titleEl = document.createElement("span");
+  titleEl.className = "section-breadcrumb-title";
+  titleEl.textContent = labelText;
+  bar.append(backBtn, titleEl);
+  return bar;
+}
+
+function renderHomeSection(area, query) {
+  area.innerHTML = "";
+
+  if (query) {
+    const matchedArticles = allArticles.filter(item =>
+      item.title.toLowerCase().includes(query) ||
+      item.author.toLowerCase().includes(query) ||
+      item.desc.toLowerCase().includes(query) ||
+      item.rubric.toLowerCase().includes(query)
+    );
+    const matchedIssues = allIssues.filter(item =>
+      item.title.toLowerCase().includes(query) ||
+      item.type.toLowerCase().includes(query) ||
+      item.period.toLowerCase().includes(query)
+    );
+
+    const searchHeader = document.createElement("div");
+    searchHeader.className = "home-section-header";
+    const hTitle = document.createElement("h2");
+    hTitle.className = "home-section-title";
+    hTitle.textContent = `Результаты поиска: ${matchedArticles.length + matchedIssues.length}`;
+    const goReadBtn = document.createElement("button");
+    goReadBtn.type = "button";
+    goReadBtn.className = "quote-btn";
+    goReadBtn.textContent = "Открыть в разделе «Читать» →";
+    goReadBtn.onclick = () => navigateToMode("READ", { readKind: "ARTICLES" });
+    searchHeader.append(hTitle, goReadBtn);
+    area.appendChild(searchHeader);
+
+    const combined = [
+      ...matchedIssues.slice(0, 2).map(i => ({ item: i, isIssue: true })),
+      ...matchedArticles.slice(0, 6).map(a => ({ item: a, isIssue: false }))
+    ];
+    if (combined.length === 0) {
+      const emptyBox = document.createElement("div");
+      emptyBox.className = "status-box";
+      emptyBox.textContent = "Ничего не найдено. Попробуйте изменить запрос или перейти в «Читать» / «Нигуним».";
+      area.appendChild(emptyBox);
+    } else {
+      const grid = document.createElement("div");
+      grid.className = "grid";
+      combined.forEach((entry, idx) => grid.appendChild(buildCardElement(entry.item, entry.isIssue, idx)));
+      area.appendChild(grid);
+    }
+    return;
+  }
+
+  const freshArticles = allArticles.slice(0, 4);
+  if (freshArticles.length === 0) return;
+
+  const sectionHeader = document.createElement("div");
+  sectionHeader.className = "home-section-header";
+
+  const titleWrap = document.createElement("div");
+  titleWrap.className = "home-section-title-wrap";
+  const hTitle = document.createElement("h2");
+  hTitle.className = "home-section-title";
+  hTitle.textContent = "Свежие материалы";
+  titleWrap.appendChild(hTitle);
+
+  const allBtn = document.createElement("button");
+  allBtn.type = "button";
+  allBtn.className = "quote-btn";
+  allBtn.textContent = `Весь архив (${allArticles.length}) →`;
+  allBtn.onclick = () => {
+    navigateToMode("READ", { readKind: "ARTICLES", rubric: "ALL", author: "ALL", calendarFilter: null });
+    document.getElementById("mainTabs")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
+  sectionHeader.append(titleWrap, allBtn);
+  area.appendChild(sectionHeader);
+
+  const grid = document.createElement("div");
+  grid.className = "grid";
+  freshArticles.forEach((item, idx) => grid.appendChild(buildCardElement(item, false, idx)));
+  area.appendChild(grid);
+}
+
 function renderContent() {
   const area = document.getElementById("contentArea");
 
   if (currentMode === "DONATE") {
-    renderDonateSection(area);
+    area.innerHTML = "";
+    area.appendChild(renderSectionBreadcrumb("Пожертвования и меценаты"));
+    const bodyWrap = document.createElement("div");
+    renderDonateSection(bodyWrap);
+    area.appendChild(bodyWrap);
     return;
   }
 
   if (currentMode === "ABOUT") {
-    renderAboutSection(area);
+    area.innerHTML = "";
+    area.appendChild(renderSectionBreadcrumb("О сообществе АТО"));
+    const bodyWrap = document.createElement("div");
+    renderAboutSection(bodyWrap);
+    area.appendChild(bodyWrap);
     return;
   }
 
@@ -2187,11 +3132,16 @@ function renderContent() {
   }
 
   if (sheetsLoadFailed) {
-    area.innerHTML = '<div class="status-box">Не удалось загрузить данные. Проверьте публикацию листов в интернет.</div>';
+    area.innerHTML = '<div class="status-box">Не удалось загрузить данные. Проверьте интернет или воспользуйтесь ранее сохранённым офлайн-режимом.</div>';
     return;
   }
 
   const query = document.getElementById("searchInput").value.toLowerCase().trim();
+
+  if (currentMode === "HOME") {
+    renderHomeSection(area, query);
+    return;
+  }
 
   if (currentMode === "NIGUNIM") {
     renderNigunimSection(area, query);
@@ -2199,11 +3149,15 @@ function renderContent() {
   }
 
   if (currentMode === "NEWS") {
-    renderNewsSection(area, query);
+    area.innerHTML = "";
+    area.appendChild(renderSectionBreadcrumb("Новости и публикации"));
+    const newsWrap = document.createElement("div");
+    renderNewsSection(newsWrap, query);
+    area.appendChild(newsWrap);
     return;
   }
 
-  if (currentMode === "ISSUES") {
+  if (currentMode === "READ" && currentReadKind === "ISSUES") {
     const filteredIssues = allIssues.filter(item => {
       return !query ||
         item.title.toLowerCase().includes(query) ||
@@ -2225,7 +3179,7 @@ function renderContent() {
     return;
   }
 
-const filtered = allArticles.filter(item => {
+  const filtered = allArticles.filter(item => {
     const matchRubric = currentRubric === "ALL"
       || (currentRubric === "FAVORITES" ? isArticleBookmarked(item) : item.rubric === currentRubric);
     const matchAuthor = currentAuthor === "ALL" || item.author === currentAuthor;
@@ -2449,6 +3403,7 @@ allQuotes = buildQuotesPool(manualQuotes, allArticles);
     setupFilters(allArticles);
     renderContent();
     handleHashNavigation();
+    refreshOfflineStatus();
     sheetsLoadFailed = false;
   } catch (err) {
     console.error("Ошибка init():", err);
@@ -2730,18 +3685,234 @@ function getQuizVerdict(score, total) {
   return "Отличный повод заглянуть в главу с комментарием Раши и сихот Ребе.";
 }
 
+const leaderboardState = {
+  loading: false,
+  attempted: false,
+  items: [],
+  error: "",
+  loadedAt: 0,
+};
+
+async function loadLeaderboard(force = false) {
+  const now = Date.now();
+  if (!force && leaderboardState.attempted && (!leaderboardState.error || (now - leaderboardState.loadedAt < 30000))) {
+    return;
+  }
+  if (leaderboardState.loading) return;
+  leaderboardState.attempted = true;
+  if (!isAuthApiConfigured()) {
+    leaderboardState.loading = false;
+    leaderboardState.error = "Адрес сервера рейтинга не настроен.";
+    return;
+  }
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    leaderboardState.loading = false;
+    leaderboardState.error = "Топ читателей недоступен в офлайн-режиме.";
+    return;
+  }
+  leaderboardState.loading = true;
+  leaderboardState.error = "";
+  if (currentMode === "QUIZZES" && currentQuizzesTab === "LEADERBOARD") {
+    const area = document.getElementById("contentArea");
+    if (area) renderQuizzesSection(area);
+  }
+  const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+  let timeoutId = null;
+  try {
+    const requestTask = (async () => {
+      const resp = await fetch(
+        `${getAuthApiUrl()}/api/leaderboard`,
+        controller ? { signal: controller.signal } : undefined
+      );
+      const data = await resp.json().catch(() => null);
+      if (!resp.ok || !data || !data.ok) {
+        throw new Error(data?.error || "leaderboard_unavailable");
+      }
+      return data;
+    })();
+    const timeoutPromise = new Promise((_, reject) => {
+      timeoutId = setTimeout(() => {
+        if (controller) controller.abort();
+        reject(new Error("leaderboard_timeout"));
+      }, 4500);
+    });
+    const data = await Promise.race([requestTask, timeoutPromise]);
+    leaderboardState.items = Array.isArray(data.items) ? data.items : [];
+    leaderboardState.loadedAt = Date.now();
+    leaderboardState.error = "";
+  } catch (_) {
+    leaderboardState.loadedAt = Date.now();
+    leaderboardState.error = "Топ читателей временно недоступен. Попробуйте обновить чуть позже.";
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+    leaderboardState.loading = false;
+    if (currentMode === "QUIZZES" && currentQuizzesTab === "LEADERBOARD") {
+      const area = document.getElementById("contentArea");
+      if (area) renderQuizzesSection(area);
+    }
+  }
+}
+
+function buildQuizzesTopSwitch(area) {
+  const wrap = document.createElement("div");
+  wrap.className = "section-segmented-switch";
+  wrap.setAttribute("role", "tablist");
+  wrap.setAttribute("aria-label", "Подразделы Тестов");
+
+  [
+    { id: "QUIZZES", label: "📝 Тесты" },
+    { id: "LEADERBOARD", label: "🏆 Топ читателей" },
+  ].forEach(tab => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = currentQuizzesTab === tab.id ? "seg-switch-btn active" : "seg-switch-btn";
+    btn.setAttribute("role", "tab");
+    btn.setAttribute("aria-selected", currentQuizzesTab === tab.id ? "true" : "false");
+    btn.textContent = tab.label;
+    btn.onclick = () => {
+      currentQuizzesTab = tab.id;
+      if (tab.id === "LEADERBOARD") {
+        loadLeaderboard(false);
+      }
+      renderQuizzesSection(area);
+    };
+    wrap.appendChild(btn);
+  });
+  return wrap;
+}
+
+function renderLeaderboardView(shell, area) {
+  const box = document.createElement("section");
+  box.className = "leaderboard-card";
+  box.setAttribute("aria-label", "Топ читателей АТО");
+
+  const head = document.createElement("div");
+  head.className = "leaderboard-header";
+
+  const titleWrap = document.createElement("div");
+  const title = document.createElement("h2");
+  title.className = "leaderboard-title";
+  title.textContent = "Топ-10 читателей АТО";
+  const subtitle = document.createElement("p");
+  subtitle.className = "leaderboard-subtitle";
+  subtitle.textContent = "Рейтинг по ежедневной серии визитов (МСК)";
+  titleWrap.append(title, subtitle);
+
+  const refreshBtn = document.createElement("button");
+  refreshBtn.type = "button";
+  refreshBtn.className = "quote-btn";
+  refreshBtn.disabled = leaderboardState.loading;
+  refreshBtn.textContent = leaderboardState.loading ? "Загрузка..." : "↻ Обновить";
+  refreshBtn.onclick = () => loadLeaderboard(true);
+
+  head.append(titleWrap, refreshBtn);
+  box.appendChild(head);
+
+  if (leaderboardState.loading && leaderboardState.items.length === 0) {
+    const loadingEl = document.createElement("div");
+    loadingEl.className = "status-box";
+    loadingEl.textContent = "Загружаем рейтинг читателей...";
+    box.appendChild(loadingEl);
+  } else if (leaderboardState.error && leaderboardState.items.length === 0) {
+    const errEl = document.createElement("div");
+    errEl.className = "status-box";
+    errEl.textContent = leaderboardState.error;
+    box.appendChild(errEl);
+  } else if (leaderboardState.items.length === 0) {
+    const emptyEl = document.createElement("div");
+    emptyEl.className = "status-box";
+    emptyEl.textContent = "В рейтинге пока нет участников. Войдите через Telegram и включите отображение в настройках профиля.";
+    box.appendChild(emptyEl);
+  } else {
+    const list = document.createElement("div");
+    list.className = "leaderboard-list";
+
+    leaderboardState.items.forEach((item, index) => {
+      const row = document.createElement("div");
+      row.className = index < 3 ? "leaderboard-row top-3" : "leaderboard-row";
+
+      const rank = document.createElement("div");
+      rank.className = "leaderboard-rank";
+      rank.textContent = String(index + 1).padStart(2, "0");
+
+      const info = document.createElement("div");
+      info.className = "leaderboard-user";
+      const nameEl = document.createElement("div");
+      nameEl.className = "leaderboard-name";
+      nameEl.textContent = item.display_name || "Читатель АТО";
+      info.appendChild(nameEl);
+
+      if (item.role_status) {
+        const roleEl = document.createElement("div");
+        roleEl.className = "leaderboard-role";
+        roleEl.textContent = item.role_status;
+        info.appendChild(roleEl);
+      }
+
+      const metrics = document.createElement("div");
+      metrics.className = "leaderboard-metrics";
+      const streak = Math.max(0, Number(item.streak_days || 0) || 0);
+      const best = Math.max(streak, Number(item.best_streak || 0) || 0);
+
+      const streakBadge = document.createElement("span");
+      streakBadge.className = "leaderboard-streak-pill";
+      streakBadge.textContent = `🔥 ${streak} ${pluralizeDays(streak)}`;
+
+      const bestBadge = document.createElement("span");
+      bestBadge.className = "leaderboard-best-meta";
+      bestBadge.textContent = `Рекорд: ${best} ${pluralizeDays(best)}`;
+
+      metrics.append(streakBadge, bestBadge);
+      row.append(rank, info, metrics);
+      list.appendChild(row);
+    });
+
+    box.appendChild(list);
+  }
+
+  const footerNote = document.createElement("div");
+  footerNote.className = "leaderboard-footer-note";
+  const noteText = document.createElement("span");
+  noteText.textContent = "Попасть в топ можно в настройках профиля";
+  const cfgBtn = document.createElement("button");
+  cfgBtn.type = "button";
+  cfgBtn.className = "quote-btn";
+  cfgBtn.textContent = authState.token ? "Открыть настройки →" : "Войти и настроить →";
+  cfgBtn.onclick = () => openAuthModal(authState.token ? "settings" : "profile");
+  footerNote.append(noteText, cfgBtn);
+  box.appendChild(footerNote);
+
+  shell.appendChild(box);
+  area.innerHTML = "";
+  area.appendChild(shell);
+}
+
 function renderQuizzesSection(area) {
   if (!area) return;
 
+  const shell = document.createElement("div");
+  shell.className = "quizzes-shell";
+  shell.appendChild(buildQuizzesTopSwitch(area));
+
+  if (currentQuizzesTab === "LEADERBOARD") {
+    if (!leaderboardState.attempted && !leaderboardState.loading) {
+      loadLeaderboard(false);
+    }
+    renderLeaderboardView(shell, area);
+    return;
+  }
+
   if (quizState.loading && quizState.items.length === 0) {
-    area.innerHTML = '<div class="status-box">Загрузка тестов...</div>';
+    const loadingBox = document.createElement("div");
+    loadingBox.className = "status-box";
+    loadingBox.textContent = "Загрузка тестов...";
+    shell.appendChild(loadingBox);
+    area.innerHTML = "";
+    area.appendChild(shell);
     return;
   }
 
   ensureValidQuizSelection();
-
-  const shell = document.createElement("div");
-  shell.className = "quizzes-shell";
 
   const card = document.createElement("section");
   card.className = "parsha-quiz-card";
@@ -3662,6 +4833,16 @@ function renderProfileTabView(bodyEl, p, isComplete) {
       renderAuthModalContent();
     };
 
+    const goLeaderboardBtn = document.createElement("button");
+    goLeaderboardBtn.type = "button";
+    goLeaderboardBtn.className = "quote-btn";
+    goLeaderboardBtn.textContent = "🏆 Топ читателей";
+    goLeaderboardBtn.onclick = () => {
+      closeAuthModal();
+      navigateToMode("QUIZZES", { quizzesTab: "LEADERBOARD" });
+      loadLeaderboard(false);
+    };
+
     const logoutBtn = document.createElement("button");
     logoutBtn.type = "button";
     logoutBtn.className = "quote-btn auth-logout-btn";
@@ -3673,7 +4854,7 @@ function renderProfileTabView(bodyEl, p, isComplete) {
       showAtoToast("Вы вышли из профиля");
     };
 
-    actions.append(editBtn, goSettingsBtn, logoutBtn);
+    actions.append(editBtn, goSettingsBtn, goLeaderboardBtn, logoutBtn);
     bodyEl.appendChild(actions);
     renderAchievementsSection(bodyEl);
     return;
@@ -4091,17 +5272,60 @@ function renderSettingsTabView(bodyEl, p) {
   bmBtn.textContent = "Перейти к закладкам →";
   bmBtn.onclick = () => {
     closeAuthModal();
-    currentMode = "ARTICLES";
-    currentRubric = "FAVORITES";
-    currentAuthor = "ALL";
-    currentCalendarFilter = null;
-    setActiveButton(document.querySelector('#mainTabs [data-mode="ARTICLES"]'));
-    renderRubricSubBar(allArticles);
-    renderContent();
+    navigateToMode("READ", {
+      readKind: "ARTICLES",
+      rubric: "FAVORITES",
+      author: "ALL",
+      calendarFilter: null,
+    });
     document.getElementById("mainTabs")?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
   bmCard.append(bmInfo, bmBtn);
   list.appendChild(bmCard);
+
+  // 6. Офлайн-кэш («Сохранить офлайн» / «В дорогу»)
+  const { meta: offMeta, isSaved: offSaved } = getOfflineStatusInfo();
+  const offCard = document.createElement("div");
+  offCard.className = "settings-block-card";
+  const offTitle = document.createElement("div");
+  offTitle.className = "settings-row-title";
+  offTitle.textContent = "Сохранить офлайн («В дорогу»)";
+  const offDesc = document.createElement("div");
+  offDesc.className = "settings-row-desc";
+  if (offlineState.saving) {
+    offDesc.textContent = `Кэшируем выпуск, статьи и интерфейс: ${offlineState.done} из ${offlineState.total}...`;
+  } else if (offSaved) {
+    const dt = formatOfflineDate(offMeta?.savedAt);
+    offDesc.textContent = `Сохранено офлайн (${offMeta?.issueTitle || "база АТО"}${dt ? `, обновлено ${dt}` : ""}). Работает без интернета.`;
+  } else {
+    offDesc.textContent = "Сохраните свежий выпуск, базу статей, тесты и интерфейс в память браузера для чтения в дороге без интернета.";
+  }
+
+  const offActions = document.createElement("div");
+  offActions.className = "auth-actions-row";
+
+  const saveOffBtn = document.createElement("button");
+  saveOffBtn.type = "button";
+  saveOffBtn.className = "quote-btn primary";
+  saveOffBtn.disabled = offlineState.saving;
+  saveOffBtn.textContent = offlineState.saving
+    ? `Сохранение ${offlineState.done}/${offlineState.total}...`
+    : (offSaved ? "Обновить офлайн-кэш" : "Сохранить офлайн");
+  saveOffBtn.onclick = () => startSaveOffline();
+  offActions.appendChild(saveOffBtn);
+
+  if (offSaved || offlineState.cacheCount > 0) {
+    const clearOffBtn = document.createElement("button");
+    clearOffBtn.type = "button";
+    clearOffBtn.className = "quote-btn";
+    clearOffBtn.disabled = offlineState.saving;
+    clearOffBtn.textContent = "Очистить офлайн-кэш";
+    clearOffBtn.onclick = () => clearOfflineCache();
+    offActions.appendChild(clearOffBtn);
+  }
+
+  offCard.append(offTitle, offDesc, offActions);
+  list.appendChild(offCard);
 
   // 6. Удаление профиля и данных
   const dangerCard = document.createElement("div");
@@ -4432,7 +5656,7 @@ if (scrollTopBtn) {
 // Регистрация Service Worker для работы как PWA и офлайн-кэша
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => {
-    navigator.serviceWorker.register("./sw.js").catch((err) => {
+    navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" }).catch((err) => {
       console.warn("Service Worker не зарегистрирован:", err);
     });
   });
