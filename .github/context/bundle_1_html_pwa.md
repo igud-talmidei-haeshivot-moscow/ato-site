@@ -1,5 +1,5 @@
 # КОНТЕКСТ 1 • HTML И PWA (АТО • תשפ״ז)
-_Автоматически собрано из ветки `main`: 2026-12-20 15:26 UTC_
+_Автоматически собрано из ветки `main`: 2026-12-20 16:34 UTC_
 
 ---
 
@@ -42,7 +42,7 @@ _Автоматически собрано из ветки `main`: 2026-12-20 15
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Oswald:wght@500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=20261220-4" />
+  <link rel="stylesheet" href="style.css?v=20261220-7" />
 
   <!-- Yandex.Metrika counter -->
   <script type="text/javascript">
@@ -99,56 +99,60 @@ _Автоматически собрано из ветки `main`: 2026-12-20 15
   <header>
     <div class="container header-grid">
       <div class="brand-block">
-        <div class="logo-frame">
+        <div class="logo-frame" title="Сообщество АТО">
           <img src="logo.png" alt="Игуд Талмидей а-Ешивот — Сообщество АТО">
         </div>
-        <div>
-          <div class="brand-eyebrow">
-            <span class="diamond"></span>
-            <span>Tomchei Tmimin Lubavitch Moscow • תשפ״ז</span>
-            <span class="diamond"></span>
-          </div>
+        <div class="brand-title-wrap">
           <h1>Сообщество АТО</h1>
-          <p class="subtitle">Игуд Талмидей а-Ешивот Москва • Архив журналов, койвецов, новости ешивы и не только!</p>
+          <p class="subtitle">Игуд Талмидей а-Ешивот • Москва</p>
         </div>
       </div>
-      <div class="tg-links">
-        <div id="authHeaderSlot" class="auth-header-slot"></div>
-        <a href="https://t.me/Igud_Talmidei_Haeshivot_5787" target="_blank" rel="noopener" class="tg-btn primary">
-          <span>Telegram-канал АТО</span>
-          <span>↗</span>
-        </a>
-        <a href="https://t.me/ATO_Moscow" target="_blank" rel="noopener" class="tg-sub-link">
-          Связаться с редакцией: @ATO_Moscow
-        </a>
-      </div>
+      <div id="authHeaderSlot" class="auth-header-slot"></div>
     </div>
   </header>
 
   <main>
     <div class="container">
-      <div id="featuredIssueSlot"></div>
-      <div id="calendarContextSlot"></div>
-      <div id="dailyQuoteSlot"></div>
-      <div id="resumeNigunSlot"></div>
-
       <div class="controls">
         <nav class="main-tabs" id="mainTabs" aria-label="Разделы сайта">
-          <button type="button" class="filter-btn active" data-mode="ARTICLES">Статьи</button>
-          <button type="button" class="filter-btn" data-mode="ISSUES">Выпуски (PDF)</button>
+          <button type="button" class="filter-btn active" data-mode="HOME">Главная</button>
+          <button type="button" class="filter-btn" data-mode="READ">Читать</button>
           <button type="button" class="filter-btn" data-mode="NIGUNIM">Нигуним</button>
-          <button type="button" class="filter-btn" data-mode="NEWS">Новости</button>
-          <button type="button" class="filter-btn" data-mode="QUIZZES">📝 Тесты</button>
-          <button type="button" class="filter-btn" data-mode="DONATE">Пожертвования</button>
-          <button type="button" class="filter-btn" data-mode="ABOUT">О сообществе</button>
+          <button type="button" class="filter-btn" data-mode="QUIZZES">Тесты</button>
+          <div class="more-menu-wrap" id="moreMenuWrap">
+            <button type="button" class="filter-btn more-menu-btn" id="moreMenuToggle" aria-expanded="false" aria-haspopup="menu">Ещё ▾</button>
+            <div class="more-menu-popover" id="moreMenuPopover" role="menu">
+              <button type="button" class="more-menu-item" data-mode="NEWS" role="menuitem">Новости</button>
+              <button type="button" class="more-menu-item" data-mode="ABOUT" role="menuitem">О сообществе</button>
+              <button type="button" class="more-menu-item" data-mode="DONATE" role="menuitem">Пожертвования</button>
+              <a href="https://t.me/TG_TOKEN_ATObot" target="_blank" rel="noopener noreferrer" class="more-menu-item more-menu-link" role="menuitem">Анонимный вопрос ↗</a>
+            </div>
+          </div>
         </nav>
-        <input type="search" id="searchInput" class="search-input" placeholder="Поиск по статьям и авторам...">
+        <input type="search" id="searchInput" class="search-input" placeholder="Поиск по статьям и нигунам...">
+      </div>
+
+      <div id="resumeNigunSlot"></div>
+
+      <div id="homeOverviewSection" class="home-overview-section">
+        <div id="featuredIssueSlot"></div>
+        <div id="calendarContextSlot"></div>
+        <div id="dailyQuoteSlot"></div>
       </div>
 
       <div class="sub-filters" id="rubricSubBar"></div>
       <div id="contentArea">
         <div class="status-box">Загрузка архива...</div>
       </div>
+
+      <section class="bottom-community-dock" id="bottomCommunityDock" aria-label="Дополнительные разделы и связь">
+        <div class="bottom-dock-links">
+          <button type="button" class="dock-pill-btn" data-mode-jump="NEWS">Новости</button>
+          <button type="button" class="dock-pill-btn" data-mode-jump="ABOUT">О сообществе</button>
+          <button type="button" class="dock-pill-btn" data-mode-jump="DONATE">Поддержать АТО</button>
+          <a href="https://t.me/TG_TOKEN_ATObot" target="_blank" rel="noopener noreferrer" class="dock-pill-btn dock-bot-link">Анонимный вопрос в бот ↗</a>
+        </div>
+      </section>
     </div>
   </main>
 
@@ -253,7 +257,7 @@ _Автоматически собрано из ветки `main`: 2026-12-20 15
 
   <div id="atoToast" class="ato-toast" role="status" aria-live="polite"></div>
   <button type="button" id="scrollTopBtn" class="scroll-top-btn" aria-label="Наверх" title="Наверх">↑</button>
-  <script src="app.js?v=20261220-4"></script>
+  <script src="app.js?v=20261220-7"></script>
 </body>
 </html>
 
@@ -294,16 +298,18 @@ _Автоматически собрано из ветки `main`: 2026-12-20 15
 ## Файл: `sw.js`
 
 ```javascript
-const STATIC_CACHE = "ato-static-v5";
+const STATIC_CACHE = "ato-static-v7";
 const DATA_CACHE = "ato-data-v1";
 const AUDIO_CACHE = "ato-audio-v1";
+const OFFLINE_CACHE = "ato-offline-v1";
 const MAX_AUDIO_CACHE_ITEMS = 20;
 
 const APP_SHELL = [
   "./",
   "./index.html",
-  "./style.css?v=20261220-4",
-  "./app.js?v=20261220-4",
+  "./style.css?v=20261220-7",
+  "./app.js?v=20261220-7",
+  "./data/quiz.json",
   "./logo.png",
   "./icon-192.png",
   "./icon-512.png",
@@ -317,6 +323,59 @@ async function trimCache(cache, maxItems) {
   await Promise.all(toDelete.map((key) => cache.delete(key)));
 }
 
+async function cacheOfflineUrls(urls, replyPort) {
+  const cache = await caches.open(OFFLINE_CACHE);
+  const uniqueUrls = Array.from(new Set((Array.isArray(urls) ? urls : []).filter(Boolean)));
+  const total = uniqueUrls.length;
+  let done = 0;
+  let savedCount = 0;
+
+  for (const rawUrl of uniqueUrls) {
+    let ok = false;
+    try {
+      const targetUrl = new URL(rawUrl, self.location.href);
+      const isSameOrigin = targetUrl.origin === self.location.origin;
+      const req = isSameOrigin
+        ? new Request(targetUrl.href, { cache: "no-store" })
+        : new Request(targetUrl.href, { mode: "cors" });
+
+      try {
+        const res = await fetch(req);
+        if (res && (res.ok || res.type === "opaque")) {
+          await cache.put(targetUrl.href, res.clone());
+          ok = true;
+        }
+      } catch (_) {
+        if (!isSameOrigin) {
+          const opaqueRes = await fetch(new Request(targetUrl.href, { mode: "no-cors" }));
+          if (opaqueRes) {
+            await cache.put(targetUrl.href, opaqueRes.clone());
+            ok = true;
+          }
+        }
+      }
+    } catch (_) {
+      ok = false;
+    }
+
+    done += 1;
+    if (ok) savedCount += 1;
+    if (replyPort) {
+      replyPort.postMessage({
+        type: "ATO_OFFLINE_PROGRESS",
+        done,
+        total,
+        savedCount,
+        currentUrl: rawUrl,
+        ok
+      });
+    }
+  }
+
+  const allKeys = await cache.keys();
+  return { total, savedCount, cachedEntries: allKeys.length };
+}
+
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches.open(STATIC_CACHE).then((cache) => cache.addAll(APP_SHELL))
@@ -325,7 +384,7 @@ self.addEventListener("install", (event) => {
 });
 
 self.addEventListener("activate", (event) => {
-  const allowedCaches = new Set([STATIC_CACHE, DATA_CACHE, AUDIO_CACHE]);
+  const allowedCaches = new Set([STATIC_CACHE, DATA_CACHE, AUDIO_CACHE, OFFLINE_CACHE]);
   event.waitUntil(
     caches.keys().then((keys) =>
       Promise.all(
@@ -336,13 +395,69 @@ self.addEventListener("activate", (event) => {
   self.clients.claim();
 });
 
+self.addEventListener("message", (event) => {
+  const data = event.data || {};
+  const port = event.ports && event.ports[0] ? event.ports[0] : null;
+
+  if (data.type === "ATO_SAVE_OFFLINE") {
+    event.waitUntil(
+      cacheOfflineUrls(data.urls || [], port)
+        .then((summary) => {
+          if (port) port.postMessage({ type: "ATO_OFFLINE_DONE", ok: true, ...summary });
+        })
+        .catch((err) => {
+          if (port) port.postMessage({ type: "ATO_OFFLINE_DONE", ok: false, error: String(err && err.message || "offline_failed") });
+        })
+    );
+    return;
+  }
+
+  if (data.type === "ATO_CLEAR_OFFLINE") {
+    event.waitUntil(
+      caches.delete(OFFLINE_CACHE)
+        .then((deleted) => {
+          if (port) port.postMessage({ type: "ATO_OFFLINE_CLEARED", ok: true, deleted });
+        })
+        .catch(() => {
+          if (port) port.postMessage({ type: "ATO_OFFLINE_CLEARED", ok: false });
+        })
+    );
+    return;
+  }
+
+  if (data.type === "ATO_OFFLINE_STATUS") {
+    event.waitUntil(
+      caches.open(OFFLINE_CACHE)
+        .then((cache) => cache.keys())
+        .then((keys) => {
+          if (port) port.postMessage({ type: "ATO_OFFLINE_STATUS_RESULT", count: keys.length });
+        })
+        .catch(() => {
+          if (port) port.postMessage({ type: "ATO_OFFLINE_STATUS_RESULT", count: 0 });
+        })
+    );
+  }
+});
+
 self.addEventListener("fetch", (event) => {
   const req = event.request;
   if (req.method !== "GET") return;
 
   const url = new URL(req.url);
 
-  // 1. Локальные MP3-файлы нигунов (Cache-First с ограничением до 20 последних треков)
+  // Никогда не перехватываем API (Worker /api/*, Apps Script, Telegram, аналитику)
+  if (
+    url.pathname.startsWith("/api/") ||
+    url.hostname.endsWith(".workers.dev") ||
+    url.hostname.includes("script.google.com") ||
+    url.hostname.includes("telegram.org") ||
+    url.hostname.includes("yandex.") ||
+    url.hostname.includes("mc.yandex.")
+  ) {
+    return;
+  }
+
+  // 1. Локальные MP3-файлы нигунов (Cache-First с ограничением до 20 последних треков + проверка offline-кэша)
   if (url.origin === self.location.origin && url.pathname.includes("/audio/")) {
     event.respondWith(
       caches.open(AUDIO_CACHE).then(async (cache) => {
@@ -357,6 +472,10 @@ self.addEventListener("fetch", (event) => {
           );
           return cached;
         }
+        const offlineCache = await caches.open(OFFLINE_CACHE);
+        const offlineCached = await offlineCache.match(req);
+        if (offlineCached) return offlineCached;
+
         const networkRes = await fetch(req);
         if (networkRes && networkRes.status === 200) {
           await cache.put(req, networkRes.clone());
@@ -368,7 +487,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // 2. Динамические данные: CSV Google Sheets и API Hebcal (Network-First + fallback на кэш)
+  // 2. Динамические данные: CSV Google Sheets и API Hebcal (Network-First + fallback на DATA_CACHE и OFFLINE_CACHE)
   if (
     url.hostname.includes("docs.google.com") ||
     url.hostname.includes("hebcal.com")
@@ -382,7 +501,10 @@ self.addEventListener("fetch", (event) => {
           }
           return networkRes;
         } catch (err) {
-          const cached = await cache.match(req);
+          const offlineCache = await caches.open(OFFLINE_CACHE);
+          const offlineMatch = await offlineCache.match(req, { ignoreVary: true });
+          if (offlineMatch) return offlineMatch;
+          const cached = await cache.match(req, { ignoreVary: true });
           if (cached) return cached;
           throw err;
         }
@@ -391,27 +513,41 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // 3. Каркас приложения (HTML, CSS, JS, logo, manifest) — Network-First для мгновенных обновлений + офлайн-кэш
+  // 3. Каркас приложения (HTML, CSS, JS, logo, manifest, data/quiz.json) — Network-First + офлайн-кэш
   if (url.origin === self.location.origin) {
     event.respondWith(
       caches.open(STATIC_CACHE).then(async (cache) => {
         try {
-          const networkRes = await fetch(req);
+          const networkRes = await fetch(new Request(req.url, { cache: "no-cache" }));
           if (networkRes && networkRes.ok) {
             cache.put(req, networkRes.clone());
           }
           return networkRes;
         } catch (err) {
-          const cached = await cache.match(req);
+          const offlineCache = await caches.open(OFFLINE_CACHE);
+          const offlineMatch = await offlineCache.match(req, { ignoreSearch: req.mode === "navigate" });
+          if (offlineMatch) return offlineMatch;
+          const cached = await cache.match(req, { ignoreSearch: req.mode === "navigate" });
           if (cached) return cached;
           if (req.mode === "navigate") {
-            return cache.match("./index.html");
+            return (await offlineCache.match("./index.html")) || cache.match("./index.html");
           }
           throw err;
         }
       })
     );
+    return;
   }
+
+  // 4. Внешние документы, сохранённые вручную в офлайн-кэш («В дорогу»)
+  event.respondWith(
+    fetch(req).catch(async (err) => {
+      const offlineCache = await caches.open(OFFLINE_CACHE);
+      const offlineMatch = await offlineCache.match(req, { ignoreVary: true });
+      if (offlineMatch) return offlineMatch;
+      throw err;
+    })
+  );
 });
 
 ```
