@@ -546,3 +546,22 @@ test('v6.5 /help: простой понятный текст без технар
   env.post(env.msg(USERS.author, '/help'));
   assert.match(env.lastText(), /PDF.*Word.*фото|фото.*голосовое/is);
 });
+
+test('v6.5 UX: PNG-документ не мусорит в журнал, а кнопка «Сохранить статью» после файла не пугает «Буфер пуст»', () => {
+  const env = setup();
+  env.folder('TEST_SPARK');
+  const sh = env.spreadsheets.TEST_JOURNAL.sheets['Редакционный журнал - Тевет'];
+  const rowsBefore = sh.rows.length;
+
+  env.post(env.msg(USERS.author, '/article'));
+  const docMsg = env.msg(USERS.author, '', { document: { file_id: 'd1', file_name: 'cover.png', mime_type: 'image/png' }, caption: 'Барлмулда' });
+  env.post(docMsg);
+  assert.equal(env.folders.TEST_SPARK.created.length, 1);
+  assert.equal(sh.rows.length, rowsBefore, 'PNG не должен создавать строку статьи в журнале');
+  assert.match(env.lastText(), /Изображение сохранено/);
+
+  env.resetCalls();
+  env.post(env.cb(USERS.author, 'art:save'));
+  assert.match(env.lastText(), /уже сохранён выше/);
+  assert.ok(!/Буфер пуст/.test(env.lastText()));
+});

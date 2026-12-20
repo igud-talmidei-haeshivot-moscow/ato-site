@@ -2738,12 +2738,12 @@ function handleMessage_(msg, cfg) {
       setDebugBranch_('photo_article_cmd');
       clearArticleBuffer_(userKey);
       setPendingAction_(userKey, '');
-      savePhotoSubmission_(cfg, chatId, msgId, sender, photoObj, (pCapMatch[1] || '').trim(), role, getArticleDest_(userKey));
+      savePhotoSubmission_(cfg, chatId, msgId, sender, photoObj, (pCapMatch[1] || '').trim(), role, getArticleDest_(userKey), false, userKey);
       return;
     }
     if (getPendingAction_(userKey) === 'article') {
       setDebugBranch_('photo_article_pending');
-      savePhotoSubmission_(cfg, chatId, msgId, sender, photoObj, caption, role, getArticleDest_(userKey), true);
+      savePhotoSubmission_(cfg, chatId, msgId, sender, photoObj, caption, role, getArticleDest_(userKey), true, userKey);
       return;
     }
     setDebugBranch_('photo_hint');
@@ -2770,13 +2770,13 @@ function handleMessage_(msg, cfg) {
       setDebugBranch_('doc_article_cmd');
       clearArticleBuffer_(userKey);
       setPendingAction_(userKey, '');
-      saveDocumentSubmission_(cfg, chatId, msgId, sender, doc, (capMatch[1] || '').trim(), role, getArticleDest_(userKey));
+      saveDocumentSubmission_(cfg, chatId, msgId, sender, doc, (capMatch[1] || '').trim(), role, getArticleDest_(userKey), userKey);
       return;
     }
     if (getPendingAction_(userKey) === 'article') {
       setDebugBranch_('doc_article_pending');
       clearArticleBuffer_(userKey);
-      const ok = saveDocumentSubmission_(cfg, chatId, msgId, sender, doc, caption, role, getArticleDest_(userKey));
+      const ok = saveDocumentSubmission_(cfg, chatId, msgId, sender, doc, caption, role, getArticleDest_(userKey), userKey);
       if (ok) setPendingAction_(userKey, '');
       return;
     }
@@ -3365,9 +3365,36 @@ function sendQueueOverview_(cfg, chatId, replyToMessageId, role) {
 // Сохранение текста, файлов и голосовых сообщений
 // ============================================================================
 
+function setLastSavedFileNote_(userKey, fileName) {
+  if (!userKey || !fileName) return;
+  try {
+    CacheService.getScriptCache().put('tg_last_saved_' + String(userKey), String(fileName).slice(0, 120), 900);
+  } catch (e) {}
+}
+
+function getLastSavedFileNote_(userKey) {
+  try {
+    return CacheService.getScriptCache().get('tg_last_saved_' + String(userKey)) || '';
+  } catch (e) {
+    return '';
+  }
+}
+
 function flushBufferedArticle_(cfg, chatId, msgId, sender, userKey, role) {
   const parts = getArticleBuffer_(userKey);
   if (!parts.length) {
+    const lastSaved = getLastSavedFileNote_(userKey);
+    if (lastSaved) {
+      setPendingAction_(userKey, '');
+      tgSendMessage_(
+        cfg,
+        chatId,
+        '✅ Всё готово — файл «' + lastSaved + '» уже сохранён выше (дополнительного текста в буфере нет).',
+        msgId,
+        buildMenuInlineKeyboard_(role)
+      );
+      return;
+    }
     tgSendMessage_(cfg, chatId, 'Буфер пуст — сначала пришлите текст статьи.', msgId, buildMenuInlineKeyboard_(role));
     return;
   }
@@ -3416,7 +3443,7 @@ function saveTextSubmission_(cfg, chatId, msgId, sender, plainText, role, select
   }
 }
 
-function saveDocumentSubmission_(cfg, chatId, msgId, sender, doc, captionText, role, selectedDest) {
+function saveDocumentSubmission_(cfg, chatId, msgId, sender, doc, captionText, role, selectedDest, userKey) {
   try {
     const dateStr = formatDateMoscow_();
     const authorDisplay = getDisplayAuthorName_(sender, cfg);
@@ -3425,6 +3452,8 @@ function saveDocumentSubmission_(cfg, chatId, msgId, sender, doc, captionText, r
     const originalName = doc.file_name || 'article.txt';
     const baseName = originalName.replace(/\.[^.]+$/, '');
     const extMatch = originalName.match(/(\.[A-Za-z0-9]{1,10})$/);
+    const extLower = extMatch ? extMatch[1].toLowerCase() : '';
+    const isImageDoc = /^image\//i.test(String(doc.mime_type || '')) || ['.png', '.jpg', '.jpeg', '.webp', '.gif'].indexOf(extLower) !== -1;
     const finalName = dateStr + '_' + authorSlug + '_' + sanitizeFilenamePart_(baseName, 'file', 50) + (extMatch ? extMatch[1] : '');
     const blob = tgDownloadFileBlob_(cfg.botToken, doc.file_id, finalName);
     const bytes = blob.getBytes();
@@ -3435,9 +3464,16 @@ function saveDocumentSubmission_(cfg, chatId, msgId, sender, doc, captionText, r
     }
     const file = DriveApp.getFolderById(routing.folderId).createFile(blob).setName(finalName);
     markContentProcessed_(hashHex);
-    const jRes = journalUpsertArticle_(cfg, baseName, authorDisplay, file.getUrl(), routing.isLayout ? 'На дизайне' : 'На редактуре');
-    const lines = ['✅ Принято в «' + routing.folderName + '»', 'Файл: ' + finalName, file.getUrl()];
-    if (jRes && jRes.ok) lines.push('📒 Журнал Тевет: строка #' + jRes.row + ' → ' + jRes.status);
+    setLastSavedFileNote_(userKey, finalName);
+    const lines = [
+      (isImageDoc ? '🖼 Изображение сохранено в «' : '✅ Принято в «') + routing.folderName + '»',
+      'Файл: ' + finalName,
+      file.getUrl(),
+    ];
+    if (!isImageDoc) {
+      const jRes = journalUpsertArticle_(cfg, baseName, authorDisplay, file.getUrl(), routing.isLayout ? 'На дизайне' : 'На редактуре');
+      if (jRes && jRes.ok) lines.push('📒 Журнал Тевет: строка #' + jRes.row + ' → ' + jRes.status);
+    }
     tgSendMessage_(cfg, chatId, lines.join('\n'), msgId, buildSavedArticleKeyboard_(file.getId(), routing.isLayout, role));
     return true;
   } catch (err) {
@@ -3446,7 +3482,7 @@ function saveDocumentSubmission_(cfg, chatId, msgId, sender, doc, captionText, r
   }
 }
 
-function savePhotoSubmission_(cfg, chatId, msgId, sender, photoObj, captionText, role, selectedDest, keepOpen) {
+function savePhotoSubmission_(cfg, chatId, msgId, sender, photoObj, captionText, role, selectedDest, keepOpen, userKey) {
   try {
     const dateStr = formatDateMoscow_();
     const authorDisplay = getDisplayAuthorName_(sender, cfg);
@@ -3463,6 +3499,7 @@ function savePhotoSubmission_(cfg, chatId, msgId, sender, photoObj, captionText,
     }
     const file = DriveApp.getFolderById(routing.folderId).createFile(blob).setName(finalName);
     markContentProcessed_(hashHex);
+    setLastSavedFileNote_(userKey, finalName);
     const lines = [
       '📷 Фото сохранено в «' + routing.folderName + '»',
       'Файл: ' + finalName,
