@@ -24,7 +24,7 @@
  * - Голосовые сообщения (voice): сохранение аудио в Drive + расшифровка в Google Doc при наличии GEMINI_API_KEY
  */
 
-const APP_VERSION = 'v6.4';
+const APP_VERSION = 'v6.5';
 const OWNER_USER_ID = '8799770197';
 
 const DEFAULT_SPARK_FOLDER_ID = '1amwwzEks1r-hGhilJGrK2VIg5Na0ZExw';     // редакция спарка
@@ -88,6 +88,9 @@ const BTN_NEWTASK = '➕ Новая задача';
 const BTN_DIGEST = '⏰ Дедлайны';
 const BTN_APPLY_FIXES = '✅ Применить правки';
 const BTN_PROOFREAD = '🔎 Автокорректура';
+const BTN_QUESTIONS = '❓ Вопросы';
+const BTN_RELEASE_NOTIFY = '🔔 Рассылка выпуска';
+const BTN_STATS = '📈 Статистика сайта';
 const BTN_ALLOW_HELP = '👥 Добавить доступ';
 const BTN_STATUS = 'ℹ️ Статус';
 const BTN_HELP = '❓ Как пользоваться';
@@ -129,6 +132,8 @@ const STATUS_BY_CODE = {
 const PENDING_TTL_SECONDS = 1800;       // 30 минут
 const ARTICLE_BUF_TTL_SECONDS = 1800;   // 30 минут
 const POST_WIZARD_TTL_SECONDS = 900;    // 15 минут (мастер постов SMM)
+const RELEASE_NOTIFY_TTL_SECONDS = 900; // 15 минут (мастер рассылки выпуска)
+const QUESTIONS_PAGE_SIZE = 2;          // вопросов на страницу в /questions
 
 const POST_WIZARD_TYPES = {
   site_update: {
@@ -219,7 +224,7 @@ function doPost(e) {
       dbg.text = String(
         payload.callback_query
           ? ('cb:' + (payload.callback_query.data || ''))
-          : (srcMsg.text || srcMsg.caption || (srcMsg.voice ? '[voice]' : (srcMsg.document ? '[document]' : '')))
+          : (srcMsg.text || srcMsg.caption || (srcMsg.voice ? '[voice]' : (srcMsg.photo ? '[photo]' : (srcMsg.document ? '[document]' : ''))))
       ).slice(0, 60);
 
       if (hasProcessedUpdate_(payload.update_id)) {
@@ -454,7 +459,8 @@ function canUseAction_(role, action) {
     return (
       action === 'article' || action === 'done' || action === 'cancel' ||
       action === 'photos' || action === 'queue' || action === 'plan' ||
-      action === 'plan_status' || action === 'move' || action === 'digest' ||
+      action === 'plan_status' || action === 'move' || action === 'ready' ||
+      action === 'questions' || action === 'digest' ||
       action === 'checklist' || action === 'newtask' || action === 'apply_fixes' ||
       action === 'proofread' || action === 'status' || action === 'help'
     );
@@ -513,6 +519,8 @@ function getConfig_() {
     readyFolderId: getProp('READY_FOLDER_ID', DEFAULT_READY_FOLDER_ID),
     archiveSheetId: archiveSheetId,
     journalSheetId: journalSheetId,
+    designerUserId: getProp('DESIGNER_USER_ID') || getProp('LEV_USER_ID') || '',
+    testMode: getProp('TEST_MODE', '').toUpperCase() === 'TRUE' || getProp('GITHUB_REPOSITORY', DEFAULT_GITHUB_REPO) === 'test-local/disabled',
     allowedChatId: getProp('TG_INTAKE_CHAT_ID'),
     allowedIds: ids,
     allowedUsernames: usernames,
@@ -934,6 +942,9 @@ function matchMenuButton_(raw) {
   if (norm === 'дедлайны' || norm === 'дайджест') return 'digest';
   if (norm === 'применить правки') return 'apply_fixes';
   if (norm === 'автокорректура') return 'proofread';
+  if (norm === 'вопросы' || norm === 'лента вопросов' || norm === 'анонимные вопросы') return 'questions';
+  if (norm === 'рассылка выпуска' || norm === 'рассылка номера' || norm === 'уведомить о выпуске') return 'release_notify';
+  if (norm === 'статистика сайта' || norm === 'статистика' || norm === 'аудитория') return 'stats';
   if (norm === 'добавить доступ' || norm === 'доступ') return 'allow_help';
   if (norm === 'как пользоваться' || norm === 'помощь' || norm === 'справка') return 'help';
   if (norm === 'анонимный вопрос') return 'reader_ask';
@@ -1038,9 +1049,9 @@ function runApplyFixesInProofreadFolder_(cfg) {
       body.setText(res.text);
       doc.saveAndClose();
       totalFixes += res.count;
-      results.push({ name: file.getName(), count: res.count, url: file.getUrl() });
+      results.push({ id: file.getId(), name: file.getName(), count: res.count, url: file.getUrl() });
     } else {
-      results.push({ name: file.getName(), count: 0, url: file.getUrl() });
+      results.push({ id: file.getId(), name: file.getName(), count: 0, url: file.getUrl() });
     }
   }
   return { totalFixes: totalFixes, files: results };
@@ -1506,6 +1517,502 @@ function sendReaderMenu_(cfg, chatId, replyToMessageId) {
 }
 
 // ============================================================================
+// Редакционные фичи v6.5: /questions, /release_notify, готово к сборке, /stats
+// ============================================================================
+
+function isTestEnv_(cfg) {
+  return Boolean(cfg && (cfg.testMode || String(cfg.repo || '').trim() === 'test-local/disabled'));
+}
+
+function getReleaseNotifyStateKey_(userKey) {
+  return 'tg_rn_wiz_' + String(userKey);
+}
+
+function setReleaseNotifyState_(userKey, state) {
+  const cache = CacheService.getScriptCache();
+  const key = getReleaseNotifyStateKey_(userKey);
+  if (!state) cache.remove(key);
+  else cache.put(key, JSON.stringify(Object.assign({ ts: Date.now() }, state)), RELEASE_NOTIFY_TTL_SECONDS);
+}
+
+function getReleaseNotifyState_(userKey) {
+  const raw = CacheService.getScriptCache().get(getReleaseNotifyStateKey_(userKey));
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return (parsed && typeof parsed === 'object') ? parsed : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function clearReleaseNotifyState_(userKey) {
+  CacheService.getScriptCache().remove(getReleaseNotifyStateKey_(userKey));
+}
+
+function countActiveReleaseSubscribers_(cfg) {
+  const ss = SpreadsheetApp.openById(cfg.archiveSheetId);
+  const sheet = ss.getSheetByName(RELEASE_SUBSCRIBERS_SHEET_NAME);
+  if (!sheet) return { total: 0, ids: [], rows: [] };
+  const values = sheet.getDataRange().getValues();
+  const ids = [];
+  const rows = [];
+  for (let i = 1; i < values.length; i++) {
+    const uid = String(values[i][0] || '').trim();
+    const sub = String(values[i][1] || '').trim().toUpperCase();
+    if (uid && (sub === 'TRUE' || sub === '1' || sub === 'YES' || sub === 'ДА')) {
+      ids.push(uid);
+      rows.push({ rowNum: i + 1, userId: uid });
+    }
+  }
+  return { total: ids.length, ids: ids, rows: rows };
+}
+
+function sendReleaseNotifyPrompt_(cfg, chatId, replyToMessageId) {
+  const note = isTestEnv_(cfg)
+    ? '\n\n🧪 Тест-режим: рассылка уйдёт ТОЛЬКО тестовому админу.'
+    : '';
+  const txt = [
+    '🔔 Тихая рассылка о выходе нового номера (шаг 1 из 2)',
+    'Отправьте одним сообщением короткий текст и ссылку на выпуск.',
+    'На следующем шаге вы увидите превью и число активных подписчиков перед отправкой.' + note,
+  ].join('\n');
+  tgSendMessage_(cfg, chatId, txt, replyToMessageId, {
+    inline_keyboard: [[{ text: '❌ Отмена', callback_data: 'rn:cancel' }]],
+  });
+}
+
+function sendReleaseNotifyPreview_(cfg, chatId, replyToMessageId, text, nonce) {
+  let subCount = 0;
+  try {
+    subCount = countActiveReleaseSubscribers_(cfg).total;
+  } catch (e) {
+    subCount = 0;
+  }
+  const modeLine = isTestEnv_(cfg)
+    ? '🧪 Тест-режим: фактически отправится только тестовому админу (в таблице активных: ' + subCount + ').'
+    : '👥 Активных подписчиков: ' + subCount;
+  const preview = [
+    '🔔 Превью рассылки о новом выпуске (шаг 2 из 2)',
+    modeLine,
+    '',
+    '——————————',
+    text,
+    '——————————',
+    '',
+    'Подтвердить отправку?',
+  ].join('\n');
+  tgSendMessage_(cfg, chatId, preview, replyToMessageId, {
+    inline_keyboard: [
+      [{ text: '🚀 Отправить', callback_data: 'rn:send:' + nonce }],
+      [{ text: '❌ Отмена', callback_data: 'rn:cancel' }],
+    ],
+  });
+}
+
+function executeReleaseNotify_(cfg, chatId, msgId, userKey, nonce, role) {
+  const wiz = getReleaseNotifyState_(userKey);
+  if (!wiz || !wiz.text || String(wiz.nonce || '') !== String(nonce || '')) {
+    tgSendMessage_(cfg, chatId, 'Черновик рассылки не найден, уже отправлен или истёк.', msgId, buildMenuInlineKeyboard_(role));
+    return;
+  }
+  const textToSend = String(wiz.text || '').trim();
+  const dedupHash = sha256Hex_('rn|' + textToSend).slice(0, 32);
+  const cache = CacheService.getScriptCache();
+  const nonceKey = 'tg_rn_nonce_' + String(nonce);
+  if (cache.get(nonceKey) || cache.get('tg_rn_dup_' + dedupHash)) {
+    clearReleaseNotifyState_(userKey);
+    tgSendMessage_(cfg, chatId, '⚠️ Эта рассылка уже была недавно отправлена (антидубль).', msgId, buildMenuInlineKeyboard_(role));
+    return;
+  }
+
+  // Фиксируем антидубль и сбрасываем сессию ДО начала рассылки
+  cache.put(nonceKey, '1', DEDUP_TTL_SECONDS);
+  cache.put('tg_rn_dup_' + dedupHash, '1', DEDUP_TTL_SECONDS);
+  clearReleaseNotifyState_(userKey);
+
+  let delivered = 0;
+  let failed = 0;
+  const testMode = isTestEnv_(cfg);
+
+  if (testMode) {
+    const res = tgSendMessage_(cfg, OWNER_USER_ID, textToSend, null, buildReaderKeyboard_());
+    if (res && res.ok) delivered++;
+    else failed++;
+    tgSendMessage_(
+      cfg,
+      chatId,
+      '✅ Рассылка завершена (тест-режим: только тестовому админу).\nДоставлено: ' + delivered + ', ошибок/отписок: ' + failed,
+      msgId,
+      buildMenuInlineKeyboard_(role)
+    );
+    return;
+  }
+
+  const ss = SpreadsheetApp.openById(cfg.archiveSheetId);
+  const sheet = ss.getSheetByName(RELEASE_SUBSCRIBERS_SHEET_NAME);
+  if (!sheet) {
+    tgSendMessage_(cfg, chatId, 'Лист Release_Subscribers не найден.\nДоставлено: 0, ошибок/отписок: 0', msgId, buildMenuInlineKeyboard_(role));
+    return;
+  }
+  const values = sheet.getDataRange().getValues();
+  const today = formatDateMoscow_();
+  let processed = 0;
+  for (let i = 1; i < values.length; i++) {
+    const uid = String(values[i][0] || '').trim();
+    const sub = String(values[i][1] || '').trim().toUpperCase();
+    if (!uid || !(sub === 'TRUE' || sub === '1' || sub === 'YES' || sub === 'ДА')) continue;
+    const res = tgSendMessage_(cfg, uid, textToSend, null, buildReaderKeyboard_());
+    if (res && res.ok) {
+      delivered++;
+    } else {
+      failed++;
+      const errCode = res && res.error_code ? Number(res.error_code) : 0;
+      const errDesc = String((res && res.description) || '').toLowerCase();
+      if (errCode === 403 || (errCode === 400 && (errDesc.indexOf('chat not found') !== -1 || errDesc.indexOf('deactivated') !== -1 || errDesc.indexOf('blocked') !== -1))) {
+        sheet.getRange(i + 1, 2).setValue('FALSE');
+        sheet.getRange(i + 1, 3).setValue(today);
+      }
+    }
+    processed++;
+    if (processed % 25 === 0) {
+      Utilities.sleep(150);
+    }
+  }
+
+  tgSendMessage_(
+    cfg,
+    chatId,
+    '✅ Рассылка завершена.\nДоставлено: ' + delivered + ', ошибок/отписок: ' + failed,
+    msgId,
+    buildMenuInlineKeyboard_(role)
+  );
+}
+
+function getNewReaderQuestions_(cfg) {
+  const ss = SpreadsheetApp.openById(cfg.archiveSheetId);
+  const sheet = ss.getSheetByName(READER_QUESTIONS_SHEET_NAME);
+  if (!sheet) return [];
+  const values = sheet.getDataRange().getValues();
+  const out = [];
+  for (let i = 1; i < values.length; i++) {
+    const row = values[i] || [];
+    const dateStr = String(row[0] || '').trim();
+    const text = String(row[1] || '').trim();
+    const status = String(row[2] || '').trim();
+    if (!text) continue;
+    const stNorm = status.toLowerCase();
+    if (stNorm === '' || stNorm === 'новый') {
+      out.push({ rowNum: i + 1, date: dateStr || 'без даты', text: text, status: status || 'Новый' });
+    }
+  }
+  out.reverse(); // свежие сверху
+  return out;
+}
+
+function updateReaderQuestionStatus_(cfg, rowNum, newStatus) {
+  const r = Number(rowNum);
+  if (!r || r < 2) throw new Error('Некорректный номер строки вопроса.');
+  const ss = SpreadsheetApp.openById(cfg.archiveSheetId);
+  const sheet = ss.getSheetByName(READER_QUESTIONS_SHEET_NAME);
+  if (!sheet) throw new Error('Лист Reader_Questions не найден.');
+  const curText = String(sheet.getRange(r, 2).getValue() || '').trim();
+  if (!curText) throw new Error('Вопрос не найден.');
+  sheet.getRange(r, 3).setValue(newStatus);
+  return { rowNum: r, text: curText, status: newStatus };
+}
+
+function sendQuestionsFeed_(cfg, chatId, replyToMessageId, offset, role) {
+  try {
+    const list = getNewReaderQuestions_(cfg);
+    if (!list.length) {
+      tgSendMessage_(cfg, chatId, '📭 Новых анонимных вопросов нет.', replyToMessageId, buildMenuInlineKeyboard_(role));
+      return;
+    }
+    const start = Math.max(0, Number(offset) || 0);
+    const slice = list.slice(start, start + QUESTIONS_PAGE_SIZE);
+    if (!slice.length) {
+      tgSendMessage_(cfg, chatId, 'Больше новых вопросов нет.', replyToMessageId, buildMenuInlineKeyboard_(role));
+      return;
+    }
+    tgSendMessage_(
+      cfg,
+      chatId,
+      '❓ Новые анонимные вопросы (' + (start + 1) + '–' + (start + slice.length) + ' из ' + list.length + '):',
+      replyToMessageId
+    );
+    slice.forEach(function(q) {
+      const body = '📩 Вопрос #' + q.rowNum + ' · ' + q.date + '\n\n' + q.text.slice(0, 3500);
+      tgSendMessage_(cfg, chatId, body, null, {
+        inline_keyboard: [
+          [
+            { text: '📥 Взять в номер', callback_data: 'q:take:' + q.rowNum },
+            { text: '🗄 В архив', callback_data: 'q:arch:' + q.rowNum },
+          ],
+          [{ text: '📨 Переслать', callback_data: 'q:fwd:' + q.rowNum }],
+        ],
+      });
+    });
+    const nextOffset = start + slice.length;
+    if (nextOffset < list.length) {
+      tgSendMessage_(cfg, chatId, 'Осталось ещё: ' + (list.length - nextOffset), null, {
+        inline_keyboard: [
+          [{ text: '➡️ Ещё (' + (list.length - nextOffset) + ')', callback_data: 'q:page:' + nextOffset }],
+          [{ text: '⬅️ В меню', callback_data: 'menu:home' }],
+        ],
+      });
+    }
+  } catch (err) {
+    tgSendMessage_(cfg, chatId, 'Ошибка чтения вопросов: ' + (err && err.message ? err.message : String(err)), replyToMessageId, buildMenuInlineKeyboard_(role));
+  }
+}
+
+function sendQuestionForwardPicker_(cfg, chatId, replyToMessageId, rowNum, role) {
+  const users = (cfg.usersList || []).filter(function(u) {
+    return Boolean(u.userId) && (u.role === ROLE_ADMIN || u.role === ROLE_EDITOR || u.role === ROLE_AUTHOR);
+  });
+  if (!users.length) {
+    tgSendMessage_(cfg, chatId, 'В Bot_Allowed_Users нет авторов/редакторов с числовым user_id.', replyToMessageId, buildMenuInlineKeyboard_(role));
+    return;
+  }
+  const rows = users.slice(0, 15).map(function(u) {
+    return [{ text: u.name + ' (' + u.role + ')', callback_data: 'q:fwdto:' + rowNum + ':' + u.userId }];
+  });
+  rows.push([{ text: '⬅️ Назад к вопросам', callback_data: 'q:page:0' }]);
+  tgSendMessage_(cfg, chatId, 'Кому переслать анонимный вопрос #' + rowNum + '?', replyToMessageId, { inline_keyboard: rows });
+}
+
+function forwardReaderQuestion_(cfg, chatId, replyToMessageId, rowNum, targetUserId, role) {
+  const r = Number(rowNum);
+  const tid = String(targetUserId || '').trim();
+  const targetUser = (cfg.usersList || []).find(function(u) { return String(u.userId) === tid; });
+  const targetName = targetUser ? targetUser.name : tid;
+  const ss = SpreadsheetApp.openById(cfg.archiveSheetId);
+  const sheet = ss.getSheetByName(READER_QUESTIONS_SHEET_NAME);
+  if (!sheet) throw new Error('Лист Reader_Questions не найден.');
+  const qText = String(sheet.getRange(r, 2).getValue() || '').trim();
+  if (!qText) throw new Error('Вопрос #' + r + ' не найден.');
+
+  const destId = isTestEnv_(cfg) ? OWNER_USER_ID : tid;
+  const prefix = isTestEnv_(cfg) ? ('[ТЕСТ → ' + targetName + '] ') : '';
+  const dmRes = tgSendMessage_(cfg, destId, prefix + '📩 Анонимный вопрос читателя (#' + r + '):\n\n' + qText, null);
+  if (!dmRes || !dmRes.ok) {
+    tgSendMessage_(cfg, chatId, 'Не удалось переслать вопрос пользователю ' + targetName + '.', replyToMessageId, buildMenuInlineKeyboard_(role));
+    return;
+  }
+  sheet.getRange(r, 3).setValue('Переслан (' + targetName + ')');
+  tgSendMessage_(cfg, chatId, '✅ Вопрос #' + r + ' переслан: ' + targetName + '.', replyToMessageId, buildMenuInlineKeyboard_(role));
+}
+
+function sendReadyConfirm_(cfg, chatId, replyToMessageId, fileId, role) {
+  try {
+    const file = DriveApp.getFileById(fileId);
+    const modeNote = isTestEnv_(cfg)
+      ? '\n(Тест-режим: папка TEST_готово, уведомление уйдёт только тебе.)'
+      : '';
+    tgSendMessage_(
+      cfg,
+      chatId,
+      'Перенести «' + file.getName() + '» в «Готово к сборке (Льву)», поставить статус «Готово» в журнале и уведомить дизайнера?' + modeNote,
+      replyToMessageId,
+      {
+        inline_keyboard: [
+          [{ text: '✅ Да, передать Льву', callback_data: 'rdy:go:' + fileId }],
+          [{ text: '❌ Отмена', callback_data: 'rdy:cancel' }],
+        ],
+      }
+    );
+  } catch (err) {
+    tgSendMessage_(cfg, chatId, 'Не удалось найти файл: ' + (err && err.message ? err.message : String(err)), replyToMessageId, buildMenuInlineKeyboard_(role));
+  }
+}
+
+function executeMoveToReady_(cfg, chatId, replyToMessageId, fileId, role) {
+  try {
+    const file = DriveApp.getFileById(fileId);
+    const readyFolder = DriveApp.getFolderById(cfg.readyFolderId);
+    file.moveTo(readyFolder);
+    const jRes = journalUpdateStatusByTitle_(cfg, cleanArticleTitleFromFileName_(file.getName()), 'Готово', file.getId());
+
+    const lines = [
+      '✅ Перенесено в «Готово к сборке (Льву)»',
+      'Файл: ' + file.getName(),
+      file.getUrl(),
+    ];
+    if (jRes && jRes.ok) lines.push('📒 Журнал: строка #' + jRes.row + ' → ' + jRes.status);
+
+    const testMode = isTestEnv_(cfg);
+    const designerTarget = testMode ? OWNER_USER_ID : cfg.designerUserId;
+    if (designerTarget) {
+      const dmPrefix = testMode ? '[ТЕСТ для дизайнера] ' : '';
+      const dmTxt = dmPrefix + '📦 Материал готов к сборке:\n' + file.getName() + '\n' + file.getUrl();
+      const dmRes = tgSendMessage_(cfg, designerTarget, dmTxt, null);
+      if (dmRes && dmRes.ok) {
+        lines.push(testMode ? '📨 Уведомление отправлено (тест-режим: тебе).' : '📨 Дизайнер уведомлён.');
+      } else {
+        lines.push('⚠️ Не удалось отправить уведомление дизайнеру.');
+      }
+    } else {
+      lines.push('ℹ️ DESIGNER_USER_ID не задан в Script Properties — уведомление дизайнеру пропущено.');
+    }
+
+    tgSendMessage_(cfg, chatId, lines.join('\n'), replyToMessageId, buildMenuInlineKeyboard_(role));
+  } catch (err) {
+    tgSendMessage_(cfg, chatId, 'Ошибка переноса в «Готово к сборке»: ' + (err && err.message ? err.message : String(err)), replyToMessageId, buildMenuInlineKeyboard_(role));
+  }
+}
+
+function parseUsersSheetDate_(val) {
+  if (!val) return '';
+  if (Object.prototype.toString.call(val) === '[object Date]' && !isNaN(val.getTime())) {
+    return Utilities.formatDate(val, 'Europe/Moscow', 'yyyy-MM-dd');
+  }
+  const s = String(val).trim();
+  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return m ? (m[1] + '-' + m[2] + '-' + m[3]) : '';
+}
+
+function parseUsersInterestsList_(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return [];
+  if (s.charAt(0) === '[') {
+    try {
+      const arr = JSON.parse(s);
+      if (Array.isArray(arr)) return arr.map(function(x) { return String(x || '').trim(); }).filter(Boolean);
+    } catch (e) {}
+  }
+  return s.split(/[,;]+/).map(function(x) { return x.trim(); }).filter(Boolean);
+}
+
+function formatTopCounts_(mapObj, limit) {
+  const arr = Object.keys(mapObj).map(function(k) { return mapObj[k]; });
+  arr.sort(function(a, b) { return b.count - a.count; });
+  return arr.slice(0, limit || 5).map(function(item, idx) {
+    return '  ' + (idx + 1) + '. ' + item.label + ' — ' + item.count;
+  });
+}
+
+function buildAudienceStatsReport_(cfg) {
+  const ss = SpreadsheetApp.openById(cfg.archiveSheetId);
+  const sheet = ss.getSheetByName(USERS_SHEET_NAME);
+  if (!sheet || sheet.getLastRow() <= 1) {
+    return '📈 Статистика сайта\nЛист Users пока пуст или не создан.';
+  }
+  const values = sheet.getDataRange().getValues();
+  const header = (values[0] || []).map(function(h) { return String(h || '').trim().toLowerCase(); });
+  const colIdx = function(name, fallback) {
+    const i = header.indexOf(name);
+    return i >= 0 ? i : fallback;
+  };
+  const cDisplay = colIdx('display_name', 3);
+  const cFirst = colIdx('first_name', 2);
+  const cStatus = colIdx('role_status', 4);
+  const cCity = colIdx('yeshiva_or_city', 5);
+  const cInterests = colIdx('interests', 6);
+  const cStreak = colIdx('streak_days', 7);
+  const cLastVisit = colIdx('last_visit_date', 9);
+  const cShowLb = header.indexOf('show_in_leaderboard');
+
+  const today = new Date();
+  const cutoffDate = new Date(today.getTime() - 6 * 86400000);
+  const cutoffYmd = Utilities.formatDate(cutoffDate, 'Europe/Moscow', 'yyyy-MM-dd');
+
+  let total = 0;
+  let active7d = 0;
+  let streakSum = 0;
+  const statuses = {};
+  const cities = {};
+  const interests = {};
+  const leaderboard = [];
+
+  for (let i = 1; i < values.length; i++) {
+    const row = values[i] || [];
+    const hasAny = row.some(function(cell) { return String(cell || '').trim() !== ''; });
+    if (!hasAny) continue;
+    total++;
+
+    const lastVisit = parseUsersSheetDate_(row[cLastVisit]);
+    if (lastVisit && lastVisit >= cutoffYmd) active7d++;
+
+    const rawStatus = String(row[cStatus] || '').trim() || 'Не указан';
+    statuses[rawStatus] = (statuses[rawStatus] || 0) + 1;
+
+    const rawCity = String(row[cCity] || '').trim();
+    if (rawCity) {
+      const ck = rawCity.toLowerCase();
+      if (!cities[ck]) cities[ck] = { label: rawCity, count: 0 };
+      cities[ck].count++;
+    }
+
+    parseUsersInterestsList_(row[cInterests]).forEach(function(it) {
+      const ik = it.toLowerCase();
+      if (!interests[ik]) interests[ik] = { label: it, count: 0 };
+      interests[ik].count++;
+    });
+
+    const streak = Math.max(0, Number(row[cStreak] || 0) || 0);
+    streakSum += streak;
+
+    const showRaw = cShowLb >= 0 ? String(row[cShowLb] === undefined ? '' : row[cShowLb]).trim().toUpperCase() : 'TRUE';
+    const hidden = showRaw === 'FALSE' || showRaw === '0' || showRaw === 'НЕТ' || showRaw === 'NO';
+    if (!hidden && streak > 0) {
+      const disp = String(row[cDisplay] || '').trim() || String(row[cFirst] || '').trim() || 'Участник';
+      leaderboard.push({ name: disp.slice(0, 40), streak: streak });
+    }
+  }
+
+  if (!total) {
+    return '📈 Статистика сайта\nЛист Users пока пуст.';
+  }
+
+  const avgStreak = Math.round((streakSum / total) * 10) / 10;
+  leaderboard.sort(function(a, b) { return b.streak - a.streak; });
+
+  const lines = [
+    '📈 Сводка аудитории сайта',
+    '• Всего зарегистрировано: ' + total,
+    '• Активных за 7 дней: ' + active7d,
+    '• Средний стрик: ' + String(avgStreak).replace('.', ',') + ' дн.',
+    '',
+    'Статусы:',
+  ];
+  Object.keys(statuses).sort(function(a, b) { return statuses[b] - statuses[a]; }).forEach(function(st) {
+    lines.push('  • ' + st + ': ' + statuses[st]);
+  });
+
+  const topCities = formatTopCounts_(cities, 5);
+  if (topCities.length) {
+    lines.push('', 'Топ-5 городов / ешив:');
+    topCities.forEach(function(l) { lines.push(l); });
+  }
+
+  const topInterests = formatTopCounts_(interests, 5);
+  if (topInterests.length) {
+    lines.push('', 'Топ-5 интересов:');
+    topInterests.forEach(function(l) { lines.push(l); });
+  }
+
+  lines.push('', 'Топ-5 по стрику:');
+  if (leaderboard.length) {
+    leaderboard.slice(0, 5).forEach(function(u, idx) {
+      lines.push('  ' + (idx + 1) + '. ' + u.name + ' — ' + u.streak + ' дн.');
+    });
+  } else {
+    lines.push('  (нет публичных участников со стриком)');
+  }
+
+  return lines.join('\n');
+}
+
+function sendAudienceStats_(cfg, chatId, replyToMessageId, role) {
+  try {
+    tgSendMessage_(cfg, chatId, buildAudienceStatsReport_(cfg), replyToMessageId, buildMenuInlineKeyboard_(role));
+  } catch (err) {
+    tgSendMessage_(cfg, chatId, 'Ошибка чтения статистики: ' + (err && err.message ? err.message : String(err)), replyToMessageId, buildMenuInlineKeyboard_(role));
+  }
+}
+
+// ============================================================================
 // Редакционный журнал, чеклист, задачи и умные пинги
 // ============================================================================
 
@@ -1962,7 +2469,8 @@ function buildMenuInlineKeyboard_(role) {
         [{ text: BTN_QUEUE, callback_data: 'menu:queue' }, { text: BTN_PLAN, callback_data: 'menu:plan' }],
         [{ text: BTN_CHECKLIST, callback_data: 'menu:checklist' }, { text: BTN_NEWTASK, callback_data: 'menu:newtask' }],
         [{ text: BTN_DIGEST, callback_data: 'menu:digest' }, { text: BTN_APPLY_FIXES, callback_data: 'menu:apply_fixes' }],
-        [{ text: BTN_STATUS, callback_data: 'menu:status' }, { text: BTN_HELP, callback_data: 'menu:help' }],
+        [{ text: BTN_QUESTIONS, callback_data: 'menu:questions' }, { text: BTN_STATUS, callback_data: 'menu:status' }],
+        [{ text: BTN_HELP, callback_data: 'menu:help' }],
       ],
     };
   }
@@ -1972,8 +2480,10 @@ function buildMenuInlineKeyboard_(role) {
       [{ text: BTN_POST, callback_data: 'menu:post' }, { text: BTN_QUEUE, callback_data: 'menu:queue' }],
       [{ text: BTN_PLAN, callback_data: 'menu:plan' }, { text: BTN_CHECKLIST, callback_data: 'menu:checklist' }],
       [{ text: BTN_NEWTASK, callback_data: 'menu:newtask' }, { text: BTN_DIGEST, callback_data: 'menu:digest' }],
-      [{ text: BTN_APPLY_FIXES, callback_data: 'menu:apply_fixes' }, { text: BTN_ALLOW_HELP, callback_data: 'menu:allow_help' }],
-      [{ text: BTN_STATUS, callback_data: 'menu:status' }, { text: BTN_HELP, callback_data: 'menu:help' }],
+      [{ text: BTN_APPLY_FIXES, callback_data: 'menu:apply_fixes' }, { text: BTN_QUESTIONS, callback_data: 'menu:questions' }],
+      [{ text: BTN_RELEASE_NOTIFY, callback_data: 'menu:release_notify' }, { text: BTN_STATS, callback_data: 'menu:stats' }],
+      [{ text: BTN_ALLOW_HELP, callback_data: 'menu:allow_help' }, { text: BTN_STATUS, callback_data: 'menu:status' }],
+      [{ text: BTN_HELP, callback_data: 'menu:help' }],
     ],
   };
 }
@@ -1987,7 +2497,7 @@ function buildArticleBufferKeyboard_(dest) {
         { text: (isProof ? '🟢 ' : '⚪ ') + 'Корректура', callback_data: 'art:dest:proofread' },
       ],
       [
-        { text: '✅ Сохранить статью', callback_data: 'art:save' },
+        { text: '✅ Сохранить текст', callback_data: 'art:save' },
         { text: '❌ Отмена', callback_data: 'art:cancel' },
       ],
     ],
@@ -2000,6 +2510,9 @@ function buildSavedArticleKeyboard_(fileId, isLayout, role) {
     rows.push([isLayout
       ? { text: '📥 В «редакция спарка»', callback_data: 'mv:spark:' + fileId }
       : { text: '📤 В «На вёрстку»', callback_data: 'mv:layout:' + fileId }]);
+  }
+  if (canUseAction_(role, 'ready')) {
+    rows.push([{ text: '✅ Готово к сборке (Льву)', callback_data: 'rdy:ask:' + fileId }]);
   }
   rows.push([{ text: '🖼 Подобрать фото', callback_data: 'photos_for:' + fileId }]);
   if (canUseAction_(role, 'queue') || canUseAction_(role, 'plan')) {
@@ -2166,6 +2679,122 @@ function handleCallbackQuery_(cb, cfg) {
     return;
   }
 
+  // Лента анонимных вопросов (только admin / editor)
+  if (rawData.indexOf('q:') === 0) {
+    if (!canUseAction_(role, 'questions')) {
+      setDebugBranch_('cb_denied_role');
+      tgAnswerCallback_(cfg, cb.id, 'Нет доступа для вашей роли');
+      return;
+    }
+    const parts = rawData.split(':');
+    const qAct = parts[1] || '';
+    if (qAct === 'page') {
+      tgAnswerCallback_(cfg, cb.id, '');
+      setDebugBranch_('cb_q_page');
+      sendQuestionsFeed_(cfg, chatId, msg.message_id, Number(parts[2]) || 0, role);
+      return;
+    }
+    if (qAct === 'take') {
+      tgAnswerCallback_(cfg, cb.id, 'Взят в номер');
+      setDebugBranch_('cb_q_take');
+      try {
+        const res = updateReaderQuestionStatus_(cfg, parts[2], 'Взят в номер');
+        tgSendMessage_(cfg, chatId, '📥 Вопрос #' + res.rowNum + ' отмечен: «Взят в номер».', msg.message_id, buildMenuInlineKeyboard_(role));
+      } catch (err) {
+        tgSendMessage_(cfg, chatId, 'Ошибка обновления вопроса: ' + (err && err.message ? err.message : String(err)), msg.message_id, buildMenuInlineKeyboard_(role));
+      }
+      return;
+    }
+    if (qAct === 'arch') {
+      tgAnswerCallback_(cfg, cb.id, 'В архив');
+      setDebugBranch_('cb_q_arch');
+      try {
+        const res = updateReaderQuestionStatus_(cfg, parts[2], 'В архиве');
+        tgSendMessage_(cfg, chatId, '🗄 Вопрос #' + res.rowNum + ' отправлен в архив.', msg.message_id, buildMenuInlineKeyboard_(role));
+      } catch (err) {
+        tgSendMessage_(cfg, chatId, 'Ошибка архивирования вопроса: ' + (err && err.message ? err.message : String(err)), msg.message_id, buildMenuInlineKeyboard_(role));
+      }
+      return;
+    }
+    if (qAct === 'fwd') {
+      tgAnswerCallback_(cfg, cb.id, '');
+      setDebugBranch_('cb_q_fwd');
+      sendQuestionForwardPicker_(cfg, chatId, msg.message_id, parts[2], role);
+      return;
+    }
+    if (qAct === 'fwdto') {
+      tgAnswerCallback_(cfg, cb.id, 'Пересылаю...');
+      setDebugBranch_('cb_q_fwdto');
+      try {
+        forwardReaderQuestion_(cfg, chatId, msg.message_id, parts[2], parts[3], role);
+      } catch (err) {
+        tgSendMessage_(cfg, chatId, 'Ошибка пересылки вопроса: ' + (err && err.message ? err.message : String(err)), msg.message_id, buildMenuInlineKeyboard_(role));
+      }
+      return;
+    }
+    tgAnswerCallback_(cfg, cb.id, '');
+    return;
+  }
+
+  // Тихая рассылка о новом выпуске (только admin)
+  if (rawData.indexOf('rn:') === 0) {
+    if (!canUseAction_(role, 'release_notify')) {
+      setDebugBranch_('cb_denied_role');
+      tgAnswerCallback_(cfg, cb.id, 'Нет доступа для вашей роли');
+      return;
+    }
+    const parts = rawData.split(':');
+    const rnAct = parts[1] || '';
+    if (rnAct === 'cancel') {
+      tgAnswerCallback_(cfg, cb.id, 'Отменено');
+      setDebugBranch_('cb_rn_cancel');
+      clearReleaseNotifyState_(userKey);
+      setPendingAction_(userKey, '');
+      tgSendMessage_(cfg, chatId, 'Рассылка отменена.', msg.message_id, buildMenuInlineKeyboard_(role));
+      return;
+    }
+    if (rnAct === 'send') {
+      tgAnswerCallback_(cfg, cb.id, 'Запускаю рассылку...');
+      setDebugBranch_('cb_rn_send');
+      setPendingAction_(userKey, '');
+      executeReleaseNotify_(cfg, chatId, msg.message_id, userKey, parts.slice(2).join(':'), role);
+      return;
+    }
+    tgAnswerCallback_(cfg, cb.id, '');
+    return;
+  }
+
+  // Подтверждение переноса «Готово к сборке (Льву)» (admin / editor)
+  if (rawData.indexOf('rdy:') === 0) {
+    if (!canUseAction_(role, 'ready')) {
+      setDebugBranch_('cb_denied_role');
+      tgAnswerCallback_(cfg, cb.id, 'Нет доступа для вашей роли');
+      return;
+    }
+    const parts = rawData.split(':');
+    const rAct = parts[1] || '';
+    if (rAct === 'cancel') {
+      tgAnswerCallback_(cfg, cb.id, 'Отменено');
+      setDebugBranch_('cb_rdy_cancel');
+      tgSendMessage_(cfg, chatId, 'Перенос отменён.', msg.message_id, buildMenuInlineKeyboard_(role));
+      return;
+    }
+    if (rAct === 'ask') {
+      tgAnswerCallback_(cfg, cb.id, '');
+      setDebugBranch_('cb_rdy_ask');
+      sendReadyConfirm_(cfg, chatId, msg.message_id, parts.slice(2).join(':'), role);
+      return;
+    }
+    if (rAct === 'go') {
+      tgAnswerCallback_(cfg, cb.id, 'Переношу...');
+      setDebugBranch_('cb_rdy_go');
+      executeMoveToReady_(cfg, chatId, msg.message_id, parts.slice(2).join(':'), role);
+      return;
+    }
+    tgAnswerCallback_(cfg, cb.id, '');
+    return;
+  }
+
   // Перемещение файла
   if (rawData.indexOf('mv:') === 0) {
     if (!canUseAction_(role, 'move')) {
@@ -2175,6 +2804,11 @@ function handleCallbackQuery_(cb, cfg) {
     }
     tgAnswerCallback_(cfg, cb.id, '');
     const parts = rawData.split(':');
+    if (parts[1] === 'ready') {
+      setDebugBranch_('cb_rdy_ask');
+      sendReadyConfirm_(cfg, chatId, msg.message_id, parts.slice(2).join(':'), role);
+      return;
+    }
     setDebugBranch_('cb_move_' + parts[1]);
     handleMoveFile_(cfg, chatId, msg.message_id, parts.slice(2).join(':'), parts[1], role);
     return;
@@ -2366,7 +3000,7 @@ function handleCallbackQuery_(cb, cfg) {
   }
 
   const action = rawData.toLowerCase().indexOf('menu:') === 0 ? rawData.toLowerCase().slice(5) : rawData.toLowerCase();
-  if (action === 'article' || action === 'photos' || action === 'post' || action === 'queue' || action === 'plan' || action === 'checklist' || action === 'newtask' || action === 'digest' || action === 'apply_fixes' || action === 'proofread' || action === 'allow_help') {
+  if (action === 'article' || action === 'photos' || action === 'post' || action === 'queue' || action === 'plan' || action === 'checklist' || action === 'newtask' || action === 'digest' || action === 'apply_fixes' || action === 'proofread' || action === 'questions' || action === 'release_notify' || action === 'stats' || action === 'allow_help') {
     const perm = action === 'allow_help' ? 'allow' : action;
     if (!canUseAction_(role, perm)) {
       setDebugBranch_('cb_denied_role');
@@ -2375,6 +3009,7 @@ function handleCallbackQuery_(cb, cfg) {
     }
     tgAnswerCallback_(cfg, cb.id, '');
     clearPostWizardState_(userKey);
+    clearReleaseNotifyState_(userKey);
     setPendingAction_(userKey, '');
     setDebugBranch_('cb_' + action);
     if (action === 'article') {
@@ -2393,6 +3028,9 @@ function handleCallbackQuery_(cb, cfg) {
     else if (action === 'digest') sendDigestWithPings_(cfg, chatId, msg.message_id, role);
     else if (action === 'apply_fixes') sendApplyFixesReport_(cfg, chatId, msg.message_id, role);
     else if (action === 'proofread') runProofreadWithGemini_(cfg, chatId, msg.message_id, role);
+    else if (action === 'questions') sendQuestionsFeed_(cfg, chatId, msg.message_id, 0, role);
+    else if (action === 'release_notify') { setPendingAction_(userKey, 'release_notify_text'); sendReleaseNotifyPrompt_(cfg, chatId, msg.message_id); }
+    else if (action === 'stats') sendAudienceStats_(cfg, chatId, msg.message_id, role);
     else if (action === 'allow_help') sendAllowHelp_(cfg, chatId, msg.message_id, role);
     return;
   }
@@ -2428,6 +3066,7 @@ function handleMessage_(msg, cfg) {
   const msgId = msg.message_id;
   const userKey = sender.id !== undefined ? String(sender.id) : String(chatId);
   const doc = msg.document || null;
+  const photoArr = (Array.isArray(msg.photo) && msg.photo.length) ? msg.photo : null;
   const voice = msg.voice || null;
   const caption = String(msg.caption || '').trim();
   const text = String(msg.text || '').trim();
@@ -2475,6 +3114,40 @@ function handleMessage_(msg, cfg) {
     return;
   }
 
+  // Фото (сжатые изображения из Telegram): сохраняем ТОЛЬКО в режиме /article или с подписью /article,
+  // чтобы случайные картинки не засоряли папки редакции
+  if (photoArr) {
+    if (!canUseAction_(role, 'article')) {
+      setDebugBranch_('denied_role_photo');
+      denyRoleMessage_(cfg, chatId, msgId, role);
+      return;
+    }
+    const photoObj = photoArr[photoArr.length - 1];
+    const pCapMatch = caption.match(/^\/article(?:@\w+)?(?:\s+([\s\S]*))?$/i);
+    if (pCapMatch) {
+      setDebugBranch_('photo_article_cmd');
+      clearArticleBuffer_(userKey);
+      setPendingAction_(userKey, '');
+      savePhotoSubmission_(cfg, chatId, msgId, sender, photoObj, (pCapMatch[1] || '').trim(), role, getArticleDest_(userKey), false, userKey);
+      return;
+    }
+    if (getPendingAction_(userKey) === 'article') {
+      setDebugBranch_('photo_article_pending');
+      savePhotoSubmission_(cfg, chatId, msgId, sender, photoObj, caption, role, getArticleDest_(userKey), true, userKey);
+      return;
+    }
+    setDebugBranch_('photo_hint');
+    tgSendMessage_(
+      cfg,
+      chatId,
+      '📷 Чтобы сохранить фото в папку редакции, сначала нажмите «' + BTN_ARTICLE + '» или добавьте /article в подпись к фото.\n' +
+      'Так случайные картинки не засоряют папки.',
+      msgId,
+      buildMenuInlineKeyboard_(role)
+    );
+    return;
+  }
+
   // Файл
   if (doc) {
     if (!canUseAction_(role, 'article')) {
@@ -2487,13 +3160,13 @@ function handleMessage_(msg, cfg) {
       setDebugBranch_('doc_article_cmd');
       clearArticleBuffer_(userKey);
       setPendingAction_(userKey, '');
-      saveDocumentSubmission_(cfg, chatId, msgId, sender, doc, (capMatch[1] || '').trim(), role, getArticleDest_(userKey));
+      saveDocumentSubmission_(cfg, chatId, msgId, sender, doc, (capMatch[1] || '').trim(), role, getArticleDest_(userKey), userKey);
       return;
     }
     if (getPendingAction_(userKey) === 'article') {
       setDebugBranch_('doc_article_pending');
       clearArticleBuffer_(userKey);
-      const ok = saveDocumentSubmission_(cfg, chatId, msgId, sender, doc, caption, role, getArticleDest_(userKey));
+      const ok = saveDocumentSubmission_(cfg, chatId, msgId, sender, doc, caption, role, getArticleDest_(userKey), userKey);
       if (ok) setPendingAction_(userKey, '');
       return;
     }
@@ -2523,6 +3196,7 @@ function handleMessage_(msg, cfg) {
       setDebugBranch_('cmd_cancel');
       clearArticleBuffer_(userKey);
       clearPostWizardState_(userKey);
+      clearReleaseNotifyState_(userKey);
       setPendingAction_(userKey, '');
       tgSendMessage_(cfg, chatId, 'Действие отменено.', msgId, buildMenuInlineKeyboard_(role));
       return;
@@ -2603,6 +3277,26 @@ function handleMessage_(msg, cfg) {
       runProofreadWithGemini_(cfg, chatId, msgId, role);
       return;
     }
+    if (cmd === 'questions') {
+      if (!canUseAction_(role, 'questions')) { denyRoleMessage_(cfg, chatId, msgId, role); return; }
+      setDebugBranch_('cmd_questions');
+      sendQuestionsFeed_(cfg, chatId, msgId, 0, role);
+      return;
+    }
+    if (cmd === 'release_notify') {
+      if (!canUseAction_(role, 'release_notify')) { denyRoleMessage_(cfg, chatId, msgId, role); return; }
+      setDebugBranch_('cmd_release_notify');
+      clearReleaseNotifyState_(userKey);
+      setPendingAction_(userKey, 'release_notify_text');
+      sendReleaseNotifyPrompt_(cfg, chatId, msgId);
+      return;
+    }
+    if (cmd === 'stats') {
+      if (!canUseAction_(role, 'stats')) { denyRoleMessage_(cfg, chatId, msgId, role); return; }
+      setDebugBranch_('cmd_stats');
+      sendAudienceStats_(cfg, chatId, msgId, role);
+      return;
+    }
     if (cmd === 'allow') {
       if (!canUseAction_(role, 'allow')) { denyRoleMessage_(cfg, chatId, msgId, role); return; }
       setDebugBranch_('cmd_allow');
@@ -2627,6 +3321,9 @@ function handleMessage_(msg, cfg) {
     if (btnAction === 'digest') { sendDigestWithPings_(cfg, chatId, msgId, role); return; }
     if (btnAction === 'apply_fixes') { sendApplyFixesReport_(cfg, chatId, msgId, role); return; }
     if (btnAction === 'proofread') { runProofreadWithGemini_(cfg, chatId, msgId, role); return; }
+    if (btnAction === 'questions') { sendQuestionsFeed_(cfg, chatId, msgId, 0, role); return; }
+    if (btnAction === 'release_notify') { clearReleaseNotifyState_(userKey); setPendingAction_(userKey, 'release_notify_text'); sendReleaseNotifyPrompt_(cfg, chatId, msgId); return; }
+    if (btnAction === 'stats') { sendAudienceStats_(cfg, chatId, msgId, role); return; }
     if (btnAction === 'allow_help') { sendAllowHelp_(cfg, chatId, msgId, role); return; }
     if (btnAction === 'help') { sendHelp_(cfg, chatId, msgId, role); return; }
     if (btnAction === 'status') { sendStatus_(cfg, chatId, sender, msgId, role); return; }
@@ -2634,6 +3331,21 @@ function handleMessage_(msg, cfg) {
 
   // Активные состояния ожидания
   const pending = getPendingAction_(userKey);
+  if (pending === 'release_notify_text' && canUseAction_(role, 'release_notify')) {
+    const cleanRn = String(text || '').trim();
+    if (cleanRn.length < 5) {
+      tgSendMessage_(cfg, chatId, 'Текст слишком короткий — добавьте короткий анонс и ссылку на выпуск или нажмите «❌ Отмена».', msgId, {
+        inline_keyboard: [[{ text: '❌ Отмена', callback_data: 'rn:cancel' }]],
+      });
+      return;
+    }
+    const nonce = 'rn_' + String(Date.now());
+    setDebugBranch_('pending_rn_preview');
+    setReleaseNotifyState_(userKey, { text: cleanRn.slice(0, 3000), nonce: nonce });
+    setPendingAction_(userKey, '');
+    sendReleaseNotifyPreview_(cfg, chatId, msgId, cleanRn.slice(0, 3000), nonce);
+    return;
+  }
   if (pending === 'newtask_details' && canUseAction_(role, 'newtask')) {
     setDebugBranch_('pending_newtask_details');
     setPendingAction_(userKey, '');
@@ -2712,20 +3424,34 @@ function handleMessage_(msg, cfg) {
 
 function sendMenu_(cfg, chatId, replyToMessageId, role) {
   if (role === ROLE_READER) { sendReaderMenu_(cfg, chatId, replyToMessageId); return; }
+  const roleIntros = {
+    author: 'Здесь можно быстро сдать текст, файл (PDF, Word), фото или голосовое в редакцию — и подобрать иллюстрации к статье.',
+    smm: 'Здесь можно за пару кликов собрать черновик поста для канала и сайта — без ручных хэштегов.',
+    editor: 'Здесь собрано всё для работы над выпуском: статьи, фото, правки, вопросы читателей, план и сроки.',
+    admin: 'Полный пульт редакции: статьи и файлы, вопросы читателей, рассылка выпуска, статистика сайта, посты и доступы.',
+  };
   const lines = [
     'Привет! Это редакционный помощник АТО (' + APP_VERSION + '). Ваша роль: ' + getRoleDisplayRu_(role) + '.',
-    'Выберите действие ниже — подробная инструкция есть в кнопке «' + BTN_HELP + '».',
-  ];
+    roleIntros[role] || '',
+    '',
+    'Нажмите нужную кнопку ниже. Короткая памятка «что для чего» — в кнопке «' + BTN_HELP + '».',
+  ].filter(function(l, i) { return l !== '' || i === 2; });
   tgSendMessage_(cfg, chatId, lines.join('\n'), replyToMessageId, buildMenuInlineKeyboard_(role));
 }
 
 function sendArticlePrompt_(cfg, chatId, replyToMessageId, dest) {
   const txt = [
-    'Режим приёма статьи включён (на 30 минут).',
-    '1) Выберите папку кнопкой ниже:',
-    '• ✍️ Редакция спарка — ваш авторский стиль',
-    '• 🔎 Корректура — чужие статьи (только орфография/пунктуация)',
-    '2) Пришлите текст (можно частями → «✅ Сохранить статью»), файл (.docx/.doc/.pdf/.txt) или голосовое.',
+    'Режим приёма открыт на 30 минут.',
+    '1) Выберите папку ниже:',
+    '• ✍️ Редакция спарка — ваш авторский текст',
+    '• 🔎 Корректура — чужой текст (проверяем только ошибки)',
+    '2) Пришлите что угодно из этого:',
+    '• текст (можно несколькими сообщениями → потом нажмите «✅ Сохранить текст»)',
+    '• файл: PDF, Word (.docx/.doc), .txt — сохранится сам сразу после отправки',
+    '• фото — сохранится само (можно сразу несколько подряд)',
+    '• голосовое сообщение — сохранится само (а при подключённой расшифровке станет текстом)',
+    '',
+    'Кнопка «✅ Сохранить текст» нужна только для обычного текста. Чтобы закрыть режим — «❌ Отмена».',
   ].join('\n');
   tgSendMessage_(cfg, chatId, txt, replyToMessageId, buildArticleBufferKeyboard_(dest || 'spark'));
 }
@@ -2802,14 +3528,20 @@ function sendApplyFixesReport_(cfg, chatId, replyToMessageId, role) {
   try {
     const res = runApplyFixesInProofreadFolder_(cfg);
     const lines = ['✅ Применение правок (было → стало) в «корректура (чужие статьи)»:', 'Всего применено: ' + res.totalFixes, ''];
+    const kbRows = [];
     if (!res.files.length) {
       lines.push('В папке пока нет Google Docs.');
     } else {
       res.files.forEach(function(f) {
         lines.push('• ' + f.name + ': ' + f.count + ' прав.');
+        if (f.id && canUseAction_(role, 'ready') && kbRows.length < 8) {
+          const shortName = f.name.length > 26 ? (f.name.slice(0, 25) + '…') : f.name;
+          kbRows.push([{ text: '✅ Готово к сборке (Льву): ' + shortName, callback_data: 'rdy:ask:' + f.id }]);
+        }
       });
     }
-    tgSendMessage_(cfg, chatId, lines.join('\n'), replyToMessageId, buildMenuInlineKeyboard_(role));
+    const menuRows = buildMenuInlineKeyboard_(role).inline_keyboard || [];
+    tgSendMessage_(cfg, chatId, lines.join('\n'), replyToMessageId, { inline_keyboard: kbRows.concat(menuRows) });
   } catch (err) {
     tgSendMessage_(cfg, chatId, 'Ошибка применения правок: ' + (err && err.message ? err.message : String(err)), replyToMessageId, buildMenuInlineKeyboard_(role));
   }
@@ -2900,6 +3632,8 @@ function sendStatus_(cfg, chatId, sender, replyToMessageId, role) {
     'TG_BOT_TOKEN: ' + (cfg.botToken ? '✅' : '❌'),
     'GITHUB_SYNC_PAT: ' + (cfg.ghToken ? '✅' : '❌'),
     'GEMINI_API_KEY: ' + (cfg.geminiApiKey ? '✅' : '⚠️ не задан'),
+    'DESIGNER_USER_ID: ' + (cfg.designerUserId ? '✅' : '⚠️ не задан'),
+    'Режим: ' + (isTestEnv_(cfg) ? '🧪 TEST' : 'PROD'),
     'Журнал Тевет: ' + (cfg.journalSheetId ? '✅ подключён' : '❌'),
   ];
   tgSendMessage_(cfg, chatId, lines.join('\n'), replyToMessageId, buildMenuInlineKeyboard_(role));
@@ -2922,35 +3656,63 @@ function sendHelp_(cfg, chatId, replyToMessageId, role) {
   let lines = [];
   if (role === ROLE_AUTHOR) {
     lines = [
-      '❓ Как пользоваться ботом (Автор)',
-      '• 📝 Прислать статью (/article) — выберите папку («редакция спарка» или «корректура»), пришлите текст частями (/done), файл или голосовое.',
-      '• 🖼 Подобрать фото (/photos) — напр.: 20 Тевета или 19 Кислева | ссылка',
-      '• ℹ️ Статус (/status) — ваш Telegram ID и роль.',
+      '❓ Что здесь есть (памятка для автора)',
+      '',
+      '• 📝 Прислать статью — главный способ сдать материал. Можно прислать:',
+      '  — обычный текст (хоть в нескольких сообщениях подряд)',
+      '  — файл: PDF, Word (.docx/.doc) или .txt',
+      '  — фото (сначала нажмите кнопку или подпишите /article — так случайные картинки не засоряют папки)',
+      '  — голосовое сообщение',
+      '• 🖼 Подобрать фото — бот поможет найти картинки по теме статьи (например: «20 Тевета»).',
+      '• ℹ️ Статус — покажет вашу роль и ваш Telegram ID.',
+      '',
+      'Команды: /article · /done · /photos · /cancel · /status',
     ];
   } else if (role === ROLE_SMM) {
     lines = [
-      '❓ Как пользоваться ботом (SMM)',
-      '• 📣 Сделать пост (/post) — пошаговый мастер без ручных хэштегов:',
-      '  1) Выберите тип (Обновление сайта, Новости ешивы, Новый выпуск, Спойлер)',
-      '  2) Пришлите 1 короткое сообщение (суть, дату или ссылку)',
-      '  3) Проверьте карточку предпросмотра и нажмите «🚀 Запустить черновик»',
-      '  Старые хэштеги (#обновление_сайта, #новости, #новый_выпуск, #спойлер) при желании тоже продолжают работать.',
-      '• ℹ️ Статус (/status) — ваш Telegram ID и роль.',
+      '❓ Что здесь есть (памятка для SMM)',
+      '',
+      '• 📣 Сделать пост — помощник в 3 простых шага:',
+      '  1) Выбираете тип (Обновление сайта, Новости ешивы, Новый выпуск или Спойлер)',
+      '  2) Пишете 1 короткое сообщение своими словами (что случилось, дата или ссылка)',
+      '  3) Проверяете превью и нажимаете «🚀 Запустить черновик» — теги добавятся сами',
+      '• ℹ️ Статус — покажет вашу роль и ваш Telegram ID.',
+      '',
+      'Команды: /post · /cancel · /status',
     ];
   } else if (role === ROLE_EDITOR) {
     lines = [
-      '❓ Как пользоваться ботом (Редактор)',
-      '• 📝 Прислать статью / голосовое — «редакция спарка» или «корректура»',
-      '• ✅ Применить правки (/apply_fixes) — заменяет (было → стало) в Google Docs из папки корректуры',
-      '• 🔎 Автокорректура (/proofread) — разметка орфографии через Gemini (если задан GEMINI_API_KEY)',
-      '• 📊 План выпуска (/plan), ✅ Чеклист выпуска (/checklist), ➕ Новая задача (/newtask), ⏰ Дедлайны (/digest)',
+      '❓ Что здесь есть (памятка для редактора)',
+      '',
+      '• 📝 Прислать статью — принимает текст (частями), PDF, Word, фото и голосовые. Фото сохраняются только в режиме приёма или с подписью /article, чтобы лишнее не засоряло папки.',
+      '• 🖼 Подобрать фото — ищет картинки по теме статьи.',
+      '• 📂 Что в работе — последние файлы в папках редакции.',
+      '• 📊 План выпуска — список статей, процент готовности и быстрая смена статуса.',
+      '• ✅ Чеклист выпуска — что уже готово и чего ещё не хватает до сдачи номера.',
+      '• ➕ Новая задача — назначить статью автору и отправить ему напоминание в личку.',
+      '• ⏰ Дедлайны — сводка по горящим срокам (и пинги авторам, если срок близко).',
+      '• ✅ Применить правки — автоматически заменяет пометки (было → стало) в текстах из папки «корректура» и даёт кнопку «Готово к сборке (Льву)».',
+      '• ❓ Вопросы — свежие анонимные вопросы от читателей: можно взять в номер, убрать в архив или переслать автору.',
+      '• ℹ️ Статус — ваша роль и Telegram ID.',
+      '',
+      'Команды: /article · /done · /photos · /queue · /plan · /checklist · /newtask · /digest · /apply_fixes · /questions · /cancel',
     ];
   } else {
     lines = [
-      '❓ Как пользоваться ботом (Администратор)',
-      'Полный доступ: статьи, голосовые, корректура (/apply_fixes, /proofread), фото (/photos), посты (/post), очередь (/queue), план (/plan), чеклист (/checklist), задачи (/newtask), дедлайны (/digest) и доступ (/allow).',
-      '📣 Мастер постов (/post): выбор типа → 1 короткое сообщение → предпросмотр с авто-хэштегом → запуск черновика (старые хэштеги и /post <режим> <текст> тоже работают).',
-      'Примеры: /allow 123456789 editor Имя · /allow @user author Имя · /allow @user smm Имя',
+      '❓ Что здесь есть (памятка для администратора)',
+      '',
+      '• 📝 Прислать статью — принимает текст (частями), PDF, Word, фото и голосовые. Фото сохраняются только в режиме приёма или с подписью /article — случайные картинки не засоряют папки.',
+      '• 🖼 Подобрать фото — подбор картинок по теме статьи.',
+      '• 📣 Сделать пост — пошаговая сборка черновика для канала (без ручных тегов).',
+      '• 📂 Что в работе / 📊 План выпуска / ✅ Чеклист выпуска — быстрый обзор папок, статусов и готовности номера.',
+      '• ➕ Новая задача / ⏰ Дедлайны — назначить работу автору и проверить горящие сроки.',
+      '• ✅ Применить правки — применяет (было → стало) в «корректуре» и даёт кнопку «Готово к сборке (Льву)» с подтверждением и уведомлением дизайнеру.',
+      '• ❓ Вопросы — анонимные вопросы читателей (в номер, в архив или переслать автору).',
+      '• 🔔 Рассылка выпуска — тихое уведомление подписчикам о новом номере с превью и защитой от повтора.',
+      '• 📈 Статистика сайта — сводка по читателям (без личных ID и скрытых профилей).',
+      '• 👥 Добавить доступ — как выдать роль участнику команды.',
+      '',
+      'Команды: /article · /photos · /post · /queue · /plan · /checklist · /newtask · /digest · /apply_fixes · /proofread · /questions · /release_notify · /stats · /allow · /status',
     ];
   }
   tgSendMessage_(cfg, chatId, lines.join('\n'), replyToMessageId, buildMenuInlineKeyboard_(role));
@@ -2993,10 +3755,65 @@ function sendQueueOverview_(cfg, chatId, replyToMessageId, role) {
 // Сохранение текста, файлов и голосовых сообщений
 // ============================================================================
 
+function setLastSavedFileNote_(userKey, fileName) {
+  if (!userKey || !fileName) return;
+  try {
+    CacheService.getScriptCache().put('tg_last_saved_' + String(userKey), String(fileName).slice(0, 120), 900);
+  } catch (e) {}
+}
+
+function getLastSavedFileNote_(userKey) {
+  try {
+    return CacheService.getScriptCache().get('tg_last_saved_' + String(userKey)) || '';
+  } catch (e) {
+    return '';
+  }
+}
+
+function setSavingFileFlag_(userKey, active) {
+  if (!userKey) return;
+  try {
+    const c = CacheService.getScriptCache();
+    const k = 'tg_saving_' + String(userKey);
+    if (active) c.put(k, '1', 30);
+    else c.remove(k);
+  } catch (e) {}
+}
+
+function isSavingFileFlag_(userKey) {
+  try {
+    return Boolean(CacheService.getScriptCache().get('tg_saving_' + String(userKey)));
+  } catch (e) {
+    return false;
+  }
+}
+
 function flushBufferedArticle_(cfg, chatId, msgId, sender, userKey, role) {
   const parts = getArticleBuffer_(userKey);
   if (!parts.length) {
-    tgSendMessage_(cfg, chatId, 'Буфер пуст — сначала пришлите текст статьи.', msgId, buildMenuInlineKeyboard_(role));
+    if (isSavingFileFlag_(userKey)) {
+      tgSendMessage_(
+        cfg,
+        chatId,
+        '⏳ Файл или фото сейчас сохраняется на Диск — подождите пару секунд, ссылка придёт сама.',
+        msgId,
+        buildMenuInlineKeyboard_(role)
+      );
+      return;
+    }
+    const lastSaved = getLastSavedFileNote_(userKey);
+    if (lastSaved) {
+      setPendingAction_(userKey, '');
+      tgSendMessage_(
+        cfg,
+        chatId,
+        '✅ Всё готово — файл «' + lastSaved + '» уже сохранён выше (дополнительного текста в буфере нет).',
+        msgId,
+        buildMenuInlineKeyboard_(role)
+      );
+      return;
+    }
+    tgSendMessage_(cfg, chatId, 'Буфер текста пуст — сначала пришлите текст статьи (а файлы, фото и голосовые сохраняются сами).', msgId, buildMenuInlineKeyboard_(role));
     return;
   }
   const ok = saveTextSubmission_(cfg, chatId, msgId, sender, parts.join('\n\n').trim(), role, getArticleDest_(userKey));
@@ -3044,7 +3861,8 @@ function saveTextSubmission_(cfg, chatId, msgId, sender, plainText, role, select
   }
 }
 
-function saveDocumentSubmission_(cfg, chatId, msgId, sender, doc, captionText, role, selectedDest) {
+function saveDocumentSubmission_(cfg, chatId, msgId, sender, doc, captionText, role, selectedDest, userKey) {
+  setSavingFileFlag_(userKey, true);
   try {
     const dateStr = formatDateMoscow_();
     const authorDisplay = getDisplayAuthorName_(sender, cfg);
@@ -3053,6 +3871,8 @@ function saveDocumentSubmission_(cfg, chatId, msgId, sender, doc, captionText, r
     const originalName = doc.file_name || 'article.txt';
     const baseName = originalName.replace(/\.[^.]+$/, '');
     const extMatch = originalName.match(/(\.[A-Za-z0-9]{1,10})$/);
+    const extLower = extMatch ? extMatch[1].toLowerCase() : '';
+    const isImageDoc = /^image\//i.test(String(doc.mime_type || '')) || ['.png', '.jpg', '.jpeg', '.webp', '.gif'].indexOf(extLower) !== -1;
     const finalName = dateStr + '_' + authorSlug + '_' + sanitizeFilenamePart_(baseName, 'file', 50) + (extMatch ? extMatch[1] : '');
     const blob = tgDownloadFileBlob_(cfg.botToken, doc.file_id, finalName);
     const bytes = blob.getBytes();
@@ -3063,52 +3883,112 @@ function saveDocumentSubmission_(cfg, chatId, msgId, sender, doc, captionText, r
     }
     const file = DriveApp.getFolderById(routing.folderId).createFile(blob).setName(finalName);
     markContentProcessed_(hashHex);
-    const jRes = journalUpsertArticle_(cfg, baseName, authorDisplay, file.getUrl(), routing.isLayout ? 'На дизайне' : 'На редактуре');
-    const lines = ['✅ Принято в «' + routing.folderName + '»', 'Файл: ' + finalName, file.getUrl()];
-    if (jRes && jRes.ok) lines.push('📒 Журнал Тевет: строка #' + jRes.row + ' → ' + jRes.status);
+    setLastSavedFileNote_(userKey, finalName);
+    const lines = [
+      (isImageDoc ? '🖼 Изображение сохранено в «' : '✅ Принято в «') + routing.folderName + '»',
+      'Файл: ' + finalName,
+      file.getUrl(),
+    ];
+    if (!isImageDoc) {
+      const jRes = journalUpsertArticle_(cfg, baseName, authorDisplay, file.getUrl(), routing.isLayout ? 'На дизайне' : 'На редактуре');
+      if (jRes && jRes.ok) lines.push('📒 Журнал Тевет: строка #' + jRes.row + ' → ' + jRes.status);
+    }
     tgSendMessage_(cfg, chatId, lines.join('\n'), msgId, buildSavedArticleKeyboard_(file.getId(), routing.isLayout, role));
     return true;
   } catch (err) {
     tgSendMessage_(cfg, chatId, 'Ошибка сохранения файла: ' + (err && err.message ? err.message : String(err)), msgId, buildMenuInlineKeyboard_(role));
     return false;
+  } finally {
+    setSavingFileFlag_(userKey, false);
   }
 }
 
-function saveVoiceSubmission_(cfg, chatId, msgId, sender, voice, captionText, role, userKey) {
+function savePhotoSubmission_(cfg, chatId, msgId, sender, photoObj, captionText, role, selectedDest, keepOpen, userKey) {
+  setSavingFileFlag_(userKey, true);
   try {
     const dateStr = formatDateMoscow_();
     const authorDisplay = getDisplayAuthorName_(sender, cfg);
     const authorSlug = sanitizeFilenamePart_(authorDisplay, 'АТО', 30);
-    const routing = resolveDestination_(captionText, cfg, getArticleDest_(userKey));
+    const routing = resolveDestination_(captionText, cfg, selectedDest);
+    const nameHint = captionText ? sanitizeFilenamePart_(captionText, 'img', 40) : String(msgId || Date.now());
+    const finalName = dateStr + '_' + authorSlug + '_photo_' + nameHint + '.jpg';
+    const blob = tgDownloadFileBlob_(cfg.botToken, photoObj.file_id, finalName);
+    const bytes = blob.getBytes();
+    const hashHex = sha256Hex_(bytes);
+    if (isDuplicateContent_(hashHex)) {
+      tgSendMessage_(cfg, chatId, 'Это фото уже было недавно сохранено (дубликат).', msgId, buildMenuInlineKeyboard_(role));
+      return true;
+    }
+    const file = DriveApp.getFolderById(routing.folderId).createFile(blob).setName(finalName);
+    markContentProcessed_(hashHex);
+    setLastSavedFileNote_(userKey, finalName);
+    const lines = [
+      '📷 Фото сохранено в «' + routing.folderName + '»',
+      'Файл: ' + finalName,
+      file.getUrl(),
+    ];
+    if (keepOpen) {
+      lines.push('', 'Можете прислать ещё фото/файл или нажать «❌ Отмена» (/cancel), чтобы закрыть режим приёма.');
+    }
+    tgSendMessage_(cfg, chatId, lines.join('\n'), msgId, buildSavedArticleKeyboard_(file.getId(), routing.isLayout, role));
+    return true;
+  } catch (err) {
+    tgSendMessage_(cfg, chatId, 'Ошибка сохранения фото: ' + (err && err.message ? err.message : String(err)), msgId, buildMenuInlineKeyboard_(role));
+    return false;
+  } finally {
+    setSavingFileFlag_(userKey, false);
+  }
+}
+
+function saveVoiceSubmission_(cfg, chatId, msgId, sender, voice, captionText, role, userKey) {
+  setSavingFileFlag_(userKey, true);
+  try {
+    const dateStr = formatDateMoscow_();
+    const authorDisplay = getDisplayAuthorName_(sender, cfg);
+    const authorSlug = sanitizeFilenamePart_(authorDisplay, 'АТО', 30);
+    // Черновики голосовых всегда складываются в «редакция спарка» (на тесте — TEST_спарк)
+    const sparkFolder = DriveApp.getFolderById(cfg.sparkFolderId);
     const audioName = dateStr + '_' + authorSlug + '_voice_' + String(msgId || Date.now()) + '.ogg';
     const blob = tgDownloadFileBlob_(cfg.botToken, voice.file_id, audioName);
-    const audioFile = DriveApp.getFolderById(routing.folderId).createFile(blob).setName(audioName);
+    const audioFile = sparkFolder.createFile(blob).setName(audioName);
 
-    const lines = ['🎙 Голосовое сохранено в «' + routing.folderName + '»:', audioFile.getUrl()];
+    const lines = ['🎙 Голосовое сохранено в «редакция спарка»:', audioFile.getUrl()];
+    let targetFileId = audioFile.getId();
     if (cfg.geminiApiKey) {
       try {
         const b64 = Utilities.base64Encode(blob.getBytes());
+        const prompt =
+          'Расшифруй это голосовое сообщение в чистый русский текст с правильной пунктуацией и абзацами. ' +
+          'СТРОГО без искажения смысла, без переписывания стиля, без выдумывания деталей и без комментариев от себя.';
         const transcript = callGeminiText_(cfg, [
-          { text: 'Расшифруй это голосовое сообщение в чистый русский текст с правильной пунктуацией (без комментариев от себя).' },
+          { text: prompt },
           { inlineData: { mimeType: voice.mime_type || 'audio/ogg', data: b64 } },
         ]);
         if (transcript) {
-          const doc = DocumentApp.create(dateStr + '_' + authorSlug + '_черновик_голос_' + String(msgId || Date.now()));
+          const docName = dateStr + '_' + authorSlug + '_черновик_голос_' + String(msgId || Date.now());
+          const doc = DocumentApp.create(docName);
           doc.getBody().setText(transcript);
           doc.saveAndClose();
           const docFile = DriveApp.getFileById(doc.getId());
-          docFile.moveTo(DriveApp.getFolderById(routing.folderId));
+          docFile.moveTo(sparkFolder);
+          targetFileId = docFile.getId();
+          const excerpt = transcript.length > 350 ? (transcript.slice(0, 349).trim() + '…') : transcript;
           lines.push('📝 Черновик (Google Doc): ' + docFile.getUrl());
+          lines.push('', 'Отрывок:', excerpt);
+        } else {
+          lines.push('⚠️ Gemini вернул пустую расшифровку — аудио сохранено.');
         }
       } catch (tErr) {
         lines.push('⚠️ Расшифровка не удалась: ' + (tErr && tErr.message ? tErr.message : String(tErr)));
       }
     } else {
-      lines.push('ℹ️ Для авторасшифровки в Google Doc задайте GEMINI_API_KEY в Script Properties.');
+      lines.push('ℹ️ Для авторасшифровки голосовых в Google Doc нужен GEMINI_API_KEY в Script Properties / секретах Worker.');
     }
-    tgSendMessage_(cfg, chatId, lines.join('\n'), msgId, buildSavedArticleKeyboard_(audioFile.getId(), routing.isLayout, role));
+    tgSendMessage_(cfg, chatId, lines.join('\n'), msgId, buildSavedArticleKeyboard_(targetFileId, false, role));
   } catch (err) {
     tgSendMessage_(cfg, chatId, 'Ошибка сохранения голосового: ' + (err && err.message ? err.message : String(err)), msgId, buildMenuInlineKeyboard_(role));
+  } finally {
+    setSavingFileFlag_(userKey, false);
   }
 }
 

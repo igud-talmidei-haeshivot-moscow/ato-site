@@ -1,0 +1,5 @@
+﻿
+# local test secrets - never commit
+.env.test
+.env.*
+!.env.test.example
