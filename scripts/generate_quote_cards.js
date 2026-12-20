@@ -19,12 +19,13 @@ const DEFAULT_BASE_URL =
   'https://igud-talmidei-haeshivot-moscow.github.io/ato-site/data/quote_cards';
 
 function parseArgs(argv) {
-  const out = { csv: '', url: DEFAULT_QUOTES_CSV_URL, outDir: path.join(__dirname, '..', 'data', 'quote_cards'), limit: 0, baseUrl: DEFAULT_BASE_URL };
+  const out = { csv: '', url: DEFAULT_QUOTES_CSV_URL, outDir: path.join(__dirname, '..', 'data', 'quote_cards'), limit: 0, onlyId: '', baseUrl: DEFAULT_BASE_URL };
   for (let i = 2; i < argv.length; i++) {
     if (argv[i] === '--csv') out.csv = argv[++i];
     else if (argv[i] === '--url') out.url = argv[++i];
     else if (argv[i] === '--out') out.outDir = argv[++i];
     else if (argv[i] === '--limit') out.limit = Number(argv[++i]) || 0;
+    else if (argv[i] === '--only') out.onlyId = argv[++i];
     else if (argv[i] === '--base-url') out.baseUrl = argv[++i].replace(/\/+$/, '');
   }
   return out;
@@ -108,11 +109,12 @@ function pickFontSize(len) {
   return { size: 28, lh: 1.4 };
 }
 
-function buildCardHtml(quote, logoDataUri) {
+function buildCardHtml(quote, logoDataUri, canvasHeight) {
   const { size, lh } = pickFontSize(quote.text.length);
   const { topic, author } = splitSource(quote.source);
   const badgeTopic = topic ? `<span class="pill pill-soft">${esc(topic.slice(0, 32))}</span>` : '';
   const authorText = author || quote.source || 'Томхей Тмимим Москва';
+  const hRule = canvasHeight ? `height: ${canvasHeight}px; overflow: hidden;` : 'min-height: 520px;';
   return `<!doctype html>
 <html lang="ru">
 <head>
@@ -120,32 +122,34 @@ function buildCardHtml(quote, logoDataUri) {
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body {
-    width: 1080px; height: 1080px; overflow: hidden;
+    width: 1080px; ${hRule}
     font-family: "Segoe UI", "Inter", system-ui, -apple-system, sans-serif;
-    background: linear-gradient(155deg, #F6F9FF 0%, #E6EFFD 45%, #D9E6FB 100%);
+    background: linear-gradient(155deg, #F6F9FF 0%, #E5EEFD 48%, #D7E5FB 100%);
     color: #0B162C;
     position: relative;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: geometricPrecision;
   }
   .wave-bg {
-    position: absolute; inset: 0; width: 1080px; height: 1080px; z-index: 0;
+    position: absolute; inset: 0; width: 100%; height: 100%; z-index: 0;
   }
   .glow-1 {
     position: absolute; width: 520px; height: 520px; border-radius: 50%;
-    top: -140px; right: -120px;
+    top: -160px; right: -120px;
     background: radial-gradient(circle, rgba(61,132,255,0.22) 0%, rgba(61,132,255,0) 70%);
     z-index: 1;
   }
   .glow-2 {
     position: absolute; width: 560px; height: 560px; border-radius: 50%;
-    bottom: -200px; left: -140px;
+    bottom: -220px; left: -140px;
     background: radial-gradient(circle, rgba(45,124,255,0.18) 0%, rgba(45,124,255,0) 72%);
     z-index: 1;
   }
   .wrap {
     position: relative; z-index: 2;
-    width: 1080px; height: 1080px;
-    padding: 62px 66px 56px;
-    display: flex; flex-direction: column; justify-content: space-between;
+    width: 1080px;
+    padding: 54px 62px 52px;
+    display: flex; flex-direction: column; gap: 26px;
   }
   .header {
     display: flex; align-items: center; justify-content: space-between;
@@ -154,13 +158,11 @@ function buildCardHtml(quote, logoDataUri) {
     display: flex; align-items: center; gap: 18px;
   }
   .logo-box {
-    width: 96px; height: 60px; display: flex; align-items: center; justify-content: center;
-    overflow: hidden; border-radius: 10px;
+    display: flex; align-items: center; justify-content: center;
   }
   .logo-box img {
-    width: 118px; height: 82px; object-fit: cover; object-position: center 22%;
-    mix-blend-mode: multiply; filter: contrast(1.08);
-    transform: translateY(-6px);
+    height: 46px; width: auto; mix-blend-mode: multiply;
+    filter: contrast(1.06);
   }
   .brand-text .t1 {
     font-size: 36px; font-weight: 900; letter-spacing: 0.04em; line-height: 1;
@@ -172,7 +174,7 @@ function buildCardHtml(quote, logoDataUri) {
   }
   .pills {
     display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
-    margin-top: 34px; margin-bottom: 24px;
+    margin-top: 2px;
   }
   .pill {
     display: inline-flex; align-items: center;
@@ -187,34 +189,30 @@ function buildCardHtml(quote, logoDataUri) {
     box-shadow: 0 8px 22px rgba(61, 136, 255, 0.28), inset 0 1px 0 rgba(255,255,255,0.5);
   }
   .card {
-    flex: 1;
-    background: linear-gradient(180deg, rgba(255,255,255,0.84) 0%, rgba(244,248,255,0.74) 100%);
+    background: linear-gradient(180deg, rgba(255,255,255,0.86) 0%, rgba(244,248,255,0.78) 100%);
     border: 2px solid rgba(255,255,255,0.96);
-    border-radius: 44px;
+    border-radius: 40px;
     box-shadow: 0 22px 58px rgba(15, 42, 92, 0.10), inset 0 1px 0 rgba(255,255,255,0.95);
-    padding: 64px 62px 54px;
-    display: flex; flex-direction: column; justify-content: center;
-    position: relative;
+    padding: 40px 56px 48px;
+    display: flex; flex-direction: column;
   }
   .qmark {
-    position: absolute; top: 20px; left: 48px;
     font-family: Georgia, "Times New Roman", serif;
-    font-size: 148px; line-height: 1; font-weight: 700;
+    font-size: 112px; line-height: 0.62; font-weight: 700;
+    height: 54px;
     background: linear-gradient(135deg, #2773FF 0%, #76BCFF 100%);
     -webkit-background-clip: text; color: transparent;
-    opacity: 0.9;
+    margin-bottom: 12px;
   }
   .qtext {
-    position: relative; z-index: 2;
-    margin-top: 18px;
     font-size: ${size}px; line-height: ${lh};
     font-weight: 500; color: #0B162C;
     letter-spacing: -0.01em;
     white-space: pre-line;
   }
   .footer {
-    margin-top: 30px;
     display: flex; align-items: center; justify-content: space-between; gap: 18px;
+    margin-top: 2px;
   }
   .source-pill {
     display: inline-flex; align-items: center; gap: 10px;
@@ -222,7 +220,7 @@ function buildCardHtml(quote, logoDataUri) {
     font-size: 21px; font-weight: 700; color: #FFFFFF;
     background: linear-gradient(135deg, #2773FF 0%, #4E9EFF 100%);
     box-shadow: 0 10px 26px rgba(39, 115, 255, 0.34), inset 0 1px 0 rgba(255,255,255,0.4);
-    max-width: 650px;
+    max-width: 680px;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
   .handle {
@@ -238,29 +236,27 @@ function buildCardHtml(quote, logoDataUri) {
 </style>
 </head>
 <body>
-  <svg class="wave-bg" viewBox="0 0 1080 1080" fill="none" xmlns="http://www.w3.org/2000/svg">
-    <path d="M-80 260 C220 120, 440 420, 760 210 C920 105, 1040 160, 1160 120 L1160 -40 L-80 -40 Z" fill="rgba(255,255,255,0.48)"/>
-    <path d="M-60 760 C200 620, 460 880, 780 710 C940 625, 1040 680, 1140 640 L1140 1120 L-60 1120 Z" fill="rgba(198,219,255,0.42)"/>
-    <path d="M-40 900 C260 790, 560 990, 880 860 C1000 810, 1060 830, 1140 800 L1140 1120 L-40 1120 Z" fill="rgba(255,255,255,0.55)"/>
+  <svg class="wave-bg" viewBox="0 0 1080 1000" preserveAspectRatio="none" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <path d="M-80 240 C220 110, 440 390, 760 195 C920 100, 1040 150, 1160 110 L1160 -40 L-80 -40 Z" fill="rgba(255,255,255,0.48)"/>
+    <path d="M-60 720 C200 590, 460 840, 780 680 C940 600, 1040 650, 1140 615 L1140 1040 L-60 1040 Z" fill="rgba(198,219,255,0.42)"/>
+    <path d="M-40 855 C260 755, 560 945, 880 820 C1000 770, 1060 790, 1140 760 L1140 1040 L-40 1040 Z" fill="rgba(255,255,255,0.55)"/>
   </svg>
   <div class="glow-1"></div>
   <div class="glow-2"></div>
-  <div class="wrap">
-    <div>
-      <div class="header">
-        <div class="brand">
-          <div class="logo-box">${logoDataUri ? `<img src="${logoDataUri}" alt="АТО" />` : ''}</div>
-          <div class="brand-text">
-            <div class="t1">АТО</div>
-            <div class="t2">Томхей Тмимим Москва</div>
-          </div>
+  <div class="wrap" id="cardWrap">
+    <div class="header">
+      <div class="brand">
+        <div class="logo-box">${logoDataUri ? `<img src="${logoDataUri}" alt="АТО" />` : ''}</div>
+        <div class="brand-text">
+          <div class="t1">АТО</div>
+          <div class="t2">Томхей Тмимим Москва</div>
         </div>
-        <div class="handle">@Igud_Talmidei_Haeshivot_5787</div>
       </div>
-      <div class="pills">
-        <span class="pill">✦ Мысль дня</span>
-        ${badgeTopic}
-      </div>
+      <div class="handle">@Igud_Talmidei_Haeshivot_5787</div>
+    </div>
+    <div class="pills">
+      <span class="pill">✦ Мысль дня</span>
+      ${badgeTopic}
     </div>
     <div class="card">
       <div class="qmark">“</div>
@@ -268,11 +264,29 @@ function buildCardHtml(quote, logoDataUri) {
     </div>
     <div class="footer">
       <div class="source-pill"><span class="date-dot"></span>${esc(authorText)}</div>
-      <div class="handle">ato-site · 5787</div>
     </div>
   </div>
+  <script>
+    window.__measuredH = Math.ceil(document.getElementById('cardWrap').getBoundingClientRect().height);
+    document.title = 'H=' + window.__measuredH;
+  </script>
 </body>
 </html>`;
+}
+
+function measureCardHeight(browser, htmlPath) {
+  const fileUrl = 'file:///' + htmlPath.replace(/\\/g, '/');
+  const dom = execFileSync(browser, [
+    '--headless=new',
+    '--disable-gpu',
+    '--no-sandbox',
+    '--window-size=1080,1400',
+    '--dump-dom',
+    fileUrl,
+  ], { encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'pipe', 'ignore'] });
+  const m = dom.match(/<title>H=(\d+)<\/title>/);
+  const h = m ? Number(m[1]) : 820;
+  return Math.max(540, Math.min(1350, h));
 }
 
 async function main() {
@@ -304,28 +318,34 @@ async function main() {
   }
 
   fs.mkdirSync(args.outDir, { recursive: true });
-  const logoPath = path.join(__dirname, '..', 'logo.png');
+  const croppedLogoPath = path.join(__dirname, 'quote_logo_mark.png');
+  const logoPath = fs.existsSync(croppedLogoPath) ? croppedLogoPath : path.join(__dirname, '..', 'logo.png');
   const logoDataUri = fs.existsSync(logoPath)
     ? 'data:image/png;base64,' + fs.readFileSync(logoPath).toString('base64')
     : '';
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ato-qcards-'));
-  const toRender = args.limit > 0 ? quotes.slice(0, args.limit) : quotes;
+  let toRender = args.onlyId ? quotes.filter(q => q.id === args.onlyId) : quotes;
+  if (args.limit > 0) toRender = toRender.slice(0, args.limit);
   const manifest = [];
 
   for (let i = 0; i < toRender.length; i++) {
     const q = toRender[i];
     const htmlPath = path.join(tmpDir, `${q.id}.html`);
     const outPath = path.join(args.outDir, `${q.id}.png`);
-    fs.writeFileSync(htmlPath, buildCardHtml(q, logoDataUri), 'utf8');
+    // Шаг 1: измеряем реальную высоту контента под конкретный текст
+    fs.writeFileSync(htmlPath, buildCardHtml(q, logoDataUri, 0), 'utf8');
+    const measuredH = measureCardHeight(browser, htmlPath);
+    // Шаг 2: рендерим ровно под эту высоту в 2× Retina качестве (2160px по ширине)
+    fs.writeFileSync(htmlPath, buildCardHtml(q, logoDataUri, measuredH), 'utf8');
     const fileUrl = 'file:///' + htmlPath.replace(/\\/g, '/');
     execFileSync(browser, [
       '--headless=new',
       '--disable-gpu',
       '--no-sandbox',
       '--hide-scrollbars',
-      '--force-device-scale-factor=1',
-      '--window-size=1080,1080',
+      '--force-device-scale-factor=2',
+      `--window-size=1080,${measuredH}`,
       `--screenshot=${outPath}`,
       fileUrl,
     ], { stdio: 'ignore', timeout: 30000 });
@@ -335,11 +355,13 @@ async function main() {
       source: q.source,
       article_url: q.article_url,
       card_url: `${args.baseUrl}/${q.id}.png`,
+      width: 2160,
+      height: measuredH * 2,
     });
-    console.log(`[${i + 1}/${toRender.length}] ${q.id}.png (${fs.statSync(outPath).size} bytes)`);
+    console.log(`[${i + 1}/${toRender.length}] ${q.id}.png (${measuredH}px@2x, ${fs.statSync(outPath).size} bytes)`);
   }
 
-  if (args.limit === 0) {
+  if (args.limit === 0 && !args.onlyId) {
     fs.writeFileSync(
       path.join(args.outDir, 'manifest.json'),
       JSON.stringify({ updated_at: new Date().toISOString(), count: manifest.length, items: manifest }, null, 2) + '\n',
