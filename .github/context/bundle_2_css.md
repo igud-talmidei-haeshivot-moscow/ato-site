@@ -1,5 +1,5 @@
 # КОНТЕКСТ 2 • СТИЛИ CSS (АТО • תשפ״ז)
-_Автоматически собрано из ветки `main`: 2026-12-20 11:22 UTC_
+_Автоматически собрано из ветки `main`: 2026-12-20 15:02 UTC_
 
 ---
 
@@ -4303,6 +4303,463 @@ body.player-open .ato-toast {
   .settings-segmented {
     grid-template-columns: 1fr;
   }
+}
+
+/* Система ачивок на вкладке «Профиль» */
+.achievements-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  padding-top: 0.35rem;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.achievements-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+
+.achievements-counter {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--blue-accent);
+  background-color: #EBF4FF;
+  border: 1px solid #B6D2F2;
+  padding: 0.18rem 0.6rem;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.achievements-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.55rem;
+}
+
+.achievement-badge {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  padding: 0.6rem 0.7rem;
+  border-radius: 10px;
+  border: 1.5px solid var(--border-subtle);
+  transition: transform 0.18s ease, box-shadow 0.18s ease;
+}
+
+.achievement-badge.unlocked {
+  background: linear-gradient(135deg, #F4F9FF 0%, #E6F0FC 100%);
+  border-color: #93C5FD;
+  box-shadow: 0 4px 12px -6px rgba(10, 116, 218, 0.25);
+}
+
+.achievement-badge.locked {
+  background-color: #F8FAFC;
+  border-color: #E2E8F0;
+  opacity: 0.72;
+}
+
+.achievement-icon {
+  width: 30px;
+  height: 30px;
+  flex: 0 0 30px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1rem;
+  background-color: #FFFFFF;
+  border: 1px solid #CFE0F5;
+}
+
+.achievement-badge.locked .achievement-icon {
+  filter: grayscale(1);
+  background-color: #F1F5F9;
+  border-color: #E2E8F0;
+}
+
+.achievement-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.12rem;
+}
+
+.achievement-title {
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--navy-deep);
+  line-height: 1.2;
+}
+
+.achievement-hint {
+  font-size: 0.74rem;
+  line-height: 1.3;
+  color: var(--text-muted);
+}
+
+@media (max-width: 480px) {
+  .achievements-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ================= ТЕМЫ ЧТЕНИЯ: СЕПИЯ И ТЁМНАЯ (БЕЗ ЗОЛОТА) ================= */
+[data-theme="sepia"] {
+  --bg-page: #F4ECE0;
+  --bg-surface: #FBF7EE;
+  --bg-tint: #EDE2CE;
+  --navy-deep: #2F2419;
+  --navy-mid: #473625;
+  --blue-accent: #1B5E9E;
+  --blue-bright: #2B74B9;
+  --border-subtle: #DDD0B8;
+  --text-main: #2F2419;
+  --text-muted: #6A5744;
+}
+
+[data-theme="sepia"] body {
+  background-color: var(--bg-page);
+  background-image: none;
+  color: var(--text-main);
+}
+
+[data-theme="sepia"] header {
+  background: linear-gradient(135deg, #FBF7EE 0%, #F1E6D2 100%);
+}
+
+[data-theme="sepia"] .daily-quote-box,
+[data-theme="sepia"] .parsha-quiz-card,
+[data-theme="sepia"] .resume-nigun-banner,
+[data-theme="sepia"] .anon-question-bar,
+[data-theme="sepia"] .about-hero,
+[data-theme="sepia"] .patrons-box,
+[data-theme="sepia"] .donate-box {
+  background: #FBF7EE;
+  border-color: var(--border-subtle);
+}
+
+[data-theme="sepia"] .calendar-strip-chip,
+[data-theme="sepia"] .quiz-option-btn,
+[data-theme="sepia"] .nigun-row,
+[data-theme="sepia"] .nigun-list-toolbar,
+[data-theme="sepia"] .settings-toggle-row,
+[data-theme="sepia"] .settings-block-card,
+[data-theme="sepia"] .auth-profile-summary {
+  background-color: #FAF4E8;
+  border-color: var(--border-subtle);
+}
+
+[data-theme="sepia"] .tg-btn.secondary,
+[data-theme="sepia"] .auth-login-chip,
+[data-theme="sepia"] .auth-user-chip,
+[data-theme="sepia"] .quote-btn,
+[data-theme="sepia"] .card-share-btn,
+[data-theme="sepia"] .bookmark-btn,
+[data-theme="sepia"] .auth-input {
+  background-color: #FBF7EE;
+  border-color: var(--border-subtle);
+  color: var(--text-main);
+}
+
+[data-theme="sepia"] .auth-stat-tile,
+[data-theme="sepia"] .auth-tabs-bar,
+[data-theme="sepia"] .tg-widget-wrap,
+[data-theme="sepia"] .quiz-feedback,
+[data-theme="sepia"] .quiz-source-spoiler {
+  background-color: #F3EAD9;
+  border-color: var(--border-subtle);
+}
+
+[data-theme="dark"] {
+  --bg-page: #09182B;
+  --bg-surface: #0D213A;
+  --bg-tint: #132D4E;
+  --navy-deep: #E8F1FC;
+  --navy-mid: #16355C;
+  --blue-accent: #38BDF8;
+  --blue-bright: #60A5FA;
+  --border-subtle: #1E3E66;
+  --text-main: #E8F1FC;
+  --text-muted: #9CB4D1;
+  --shadow-card: 0 12px 28px -8px rgba(2, 8, 18, 0.55);
+  --shadow-hover: 0 18px 36px -10px rgba(56, 189, 248, 0.22);
+}
+
+[data-theme="dark"] body {
+  background-color: #09182B;
+  background-image:
+    radial-gradient(circle at 15% 0%, rgba(56, 189, 248, 0.08) 0%, transparent 45%),
+    radial-gradient(circle at 85% 15%, rgba(30, 136, 229, 0.08) 0%, transparent 48%);
+  color: #E8F1FC;
+}
+
+[data-theme="dark"] .zmanim-bar {
+  background-color: #061120;
+  border-bottom-color: #1E3E66;
+}
+
+[data-theme="dark"] header {
+  background: linear-gradient(135deg, #09182B 0%, #0D213A 65%, #122C4D 100%);
+  border-bottom-color: #1E3E66;
+}
+
+[data-theme="dark"] .logo-frame {
+  background-color: #FFFFFF;
+  border-color: #274D7D;
+}
+
+[data-theme="dark"] h1,
+[data-theme="dark"] .card-title,
+[data-theme="dark"] .daily-quote-text,
+[data-theme="dark"] .quiz-heading,
+[data-theme="dark"] .quiz-question-text,
+[data-theme="dark"] .nigun-row-title,
+[data-theme="dark"] .auth-user-title,
+[data-theme="dark"] .auth-stat-value,
+[data-theme="dark"] .auth-summary-val,
+[data-theme="dark"] .auth-form-heading,
+[data-theme="dark"] .auth-field-label,
+[data-theme="dark"] .settings-row-title,
+[data-theme="dark"] .achievement-title,
+[data-theme="dark"] .donate-box h2,
+[data-theme="dark"] .about-hero h2,
+[data-theme="dark"] .about-card h3,
+[data-theme="dark"] .patron-name {
+  color: #E8F1FC;
+}
+
+[data-theme="dark"] .card,
+[data-theme="dark"] .calendar-strip,
+[data-theme="dark"] .patrons-box,
+[data-theme="dark"] .donate-box,
+[data-theme="dark"] .about-hero,
+[data-theme="dark"] .about-card,
+[data-theme="dark"] .about-contact-bar,
+[data-theme="dark"] .nigun-list-toolbar,
+[data-theme="dark"] .nigun-row,
+[data-theme="dark"] .auth-dialog,
+[data-theme="dark"] .legal-dialog,
+[data-theme="dark"] .pdf-dialog,
+[data-theme="dark"] .settings-toggle-row,
+[data-theme="dark"] .settings-block-card,
+[data-theme="dark"] .auth-profile-summary,
+[data-theme="dark"] .author-profile-bar,
+[data-theme="dark"] .status-box {
+  background: #0D213A;
+  background-color: #0D213A;
+  border-color: #1E3E66;
+  color: #E8F1FC;
+}
+
+[data-theme="dark"] .card-top,
+[data-theme="dark"] .legal-toolbar,
+[data-theme="dark"] .pdf-toolbar,
+[data-theme="dark"] .nigun-player-bar {
+  background-color: #081526;
+  border-color: #1E3E66;
+  color: #E8F1FC;
+}
+
+[data-theme="dark"] .daily-quote-box,
+[data-theme="dark"] .parsha-quiz-card,
+[data-theme="dark"] .resume-nigun-banner,
+[data-theme="dark"] .anon-question-bar,
+[data-theme="dark"] .calendar-filter-bar,
+[data-theme="dark"] .auth-user-banner,
+[data-theme="dark"] .auth-stat-tile,
+[data-theme="dark"] .auth-loading-box,
+[data-theme="dark"] .tg-widget-wrap {
+  background: linear-gradient(135deg, #0D213A 0%, #122B4B 100%);
+  border-color: #244B7A;
+  color: #E8F1FC;
+}
+
+[data-theme="dark"] .calendar-strip-chip,
+[data-theme="dark"] .quiz-option-btn,
+[data-theme="dark"] .quiz-feedback,
+[data-theme="dark"] .quiz-source-spoiler,
+[data-theme="dark"] .quiz-empty-state,
+[data-theme="dark"] .auth-tabs-bar,
+[data-theme="dark"] .auth-interest-chip,
+[data-theme="dark"] .settings-seg-btn,
+[data-theme="dark"] .patron-row {
+  background-color: #102847;
+  border-color: #1F436E;
+  color: #E8F1FC;
+}
+
+[data-theme="dark"] .quiz-option-btn:hover:not(:disabled) {
+  background-color: #16365E;
+  border-color: #38BDF8;
+}
+
+[data-theme="dark"] .quiz-option-btn.is-correct {
+  background-color: rgba(22, 163, 74, 0.2);
+  border-color: #22C55E;
+  color: #DCFCE7;
+}
+
+[data-theme="dark"] .quiz-option-btn.is-wrong {
+  background-color: rgba(220, 38, 38, 0.22);
+  border-color: #EF4444;
+  color: #FEE2E2;
+}
+
+[data-theme="dark"] .quiz-feedback.correct {
+  background-color: rgba(22, 163, 74, 0.14);
+}
+
+[data-theme="dark"] .quiz-feedback.wrong {
+  background-color: rgba(220, 38, 38, 0.14);
+}
+
+[data-theme="dark"] .quiz-feedback.correct .quiz-feedback-status {
+  color: #4ADE80;
+}
+
+[data-theme="dark"] .quiz-feedback.wrong .quiz-feedback-status {
+  color: #FCA5A5;
+}
+
+[data-theme="dark"] .quiz-source-line,
+[data-theme="dark"] .quiz-source-spoiler-body {
+  color: #93C5FD;
+}
+
+[data-theme="dark"] .calendar-chip-tag,
+[data-theme="dark"] .nigun-row-tag,
+[data-theme="dark"] .achievements-counter,
+[data-theme="dark"] .quiz-option-letter {
+  background-color: #173861;
+  border-color: #29558A;
+  color: #7DD3FC;
+}
+
+[data-theme="dark"] .calendar-chip-title,
+[data-theme="dark"] .calendar-strip-label {
+  color: #E8F1FC;
+}
+
+[data-theme="dark"] .main-tabs .filter-btn,
+[data-theme="dark"] .sub-btn,
+[data-theme="dark"] .search-input,
+[data-theme="dark"] .quote-btn,
+[data-theme="dark"] .read-btn,
+[data-theme="dark"] .card-share-btn,
+[data-theme="dark"] .bookmark-btn,
+[data-theme="dark"] .nigun-row-share,
+[data-theme="dark"] .nigun-row-article,
+[data-theme="dark"] .nigun-row-dl,
+[data-theme="dark"] .auth-login-chip,
+[data-theme="dark"] .auth-user-chip,
+[data-theme="dark"] .auth-input,
+[data-theme="dark"] .tg-btn.secondary,
+[data-theme="dark"] .resume-nigun-close {
+  background-color: #112A4A;
+  border-color: #254C7C;
+  color: #E8F1FC;
+}
+
+[data-theme="dark"] .search-input::placeholder,
+[data-theme="dark"] .auth-input::placeholder {
+  color: #84A3C7;
+}
+
+[data-theme="dark"] .main-tabs .filter-btn.active,
+[data-theme="dark"] .sub-btn.active,
+[data-theme="dark"] .quote-btn.primary,
+[data-theme="dark"] .tg-btn.primary,
+[data-theme="dark"] .auth-tab-btn.active,
+[data-theme="dark"] .settings-seg-btn.active,
+[data-theme="dark"] .quiz-tier-btn.active,
+[data-theme="dark"] .quiz-cat-btn.active,
+[data-theme="dark"] .quiz-topic-btn.active,
+[data-theme="dark"] .calendar-strip-jump,
+[data-theme="dark"] .anon-question-btn,
+[data-theme="dark"] .about-contact-btn,
+[data-theme="dark"] .donate-cta {
+  background: linear-gradient(135deg, #0284C7 0%, #1D4ED8 100%);
+  border-color: #38BDF8;
+  color: #FFFFFF;
+}
+
+[data-theme="dark"] .read-btn:hover,
+[data-theme="dark"] .quote-btn:hover,
+[data-theme="dark"] .card-share-btn:hover,
+[data-theme="dark"] .bookmark-btn:hover,
+[data-theme="dark"] .nigun-row-share:hover,
+[data-theme="dark"] .nigun-row-article:hover,
+[data-theme="dark"] .nigun-row-dl:hover {
+  background-color: #183B66;
+  border-color: #38BDF8;
+  color: #FFFFFF;
+}
+
+/* Тёмная тема: без золота и жёлтого — используем светло-голубые акценты */
+[data-theme="dark"] .auth-streak-badge,
+[data-theme="dark"] .quiz-best-pill,
+[data-theme="dark"] .bookmark-btn.active,
+[data-theme="dark"] .sub-btn.fav-sub-btn.active {
+  background-color: rgba(56, 189, 248, 0.18);
+  border-color: #38BDF8;
+  color: #BAE6FD;
+}
+
+[data-theme="dark"] .quiz-result-best {
+  color: #7DD3FC;
+}
+
+[data-theme="dark"] .achievement-badge.unlocked {
+  background: linear-gradient(135deg, #102B4D 0%, #173B69 100%);
+  border-color: #38BDF8;
+  box-shadow: 0 6px 16px -6px rgba(56, 189, 248, 0.28);
+}
+
+[data-theme="dark"] .achievement-badge.locked {
+  background-color: #0B1B30;
+  border-color: #1B3759;
+  opacity: 0.7;
+}
+
+[data-theme="dark"] .achievement-icon {
+  background-color: #0D213A;
+  border-color: #274F80;
+}
+
+[data-theme="dark"] .achievement-badge.locked .achievement-icon {
+  background-color: #09182B;
+  border-color: #1A3352;
+}
+
+[data-theme="dark"] .settings-danger-card,
+[data-theme="dark"] .auth-error-box {
+  background-color: rgba(153, 27, 27, 0.22);
+  border-color: #EF4444;
+  color: #FECACA;
+}
+
+[data-theme="dark"] .settings-danger-title,
+[data-theme="dark"] .settings-danger-confirm-text {
+  color: #FECACA;
+}
+
+[data-theme="dark"] .auth-logout-btn,
+[data-theme="dark"] .auth-danger-btn {
+  background-color: rgba(127, 29, 29, 0.25);
+  border-color: #EF4444;
+  color: #FECACA;
+}
+
+[data-theme="dark"] footer {
+  background-color: #061120;
+  border-top-color: #1E3E66;
+}
+
+[data-theme="dark"] .scroll-top-btn {
+  background: linear-gradient(135deg, #0E2A4D 0%, #163C6B 100%);
+  border-color: #38BDF8;
 }
 
 ```
