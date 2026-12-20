@@ -1,4 +1,4 @@
-const STATIC_CACHE = "ato-static-v7";
+const STATIC_CACHE = "ato-static-v8";
 const DATA_CACHE = "ato-data-v1";
 const AUDIO_CACHE = "ato-audio-v1";
 const OFFLINE_CACHE = "ato-offline-v1";
@@ -7,8 +7,8 @@ const MAX_AUDIO_CACHE_ITEMS = 20;
 const APP_SHELL = [
   "./",
   "./index.html",
-  "./style.css?v=20261220-7",
-  "./app.js?v=20261220-7",
+  "./style.css?v=20261220-8",
+  "./app.js?v=20261220-8",
   "./data/quiz.json",
   "./logo.png",
   "./icon-192.png",
