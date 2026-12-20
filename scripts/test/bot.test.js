@@ -498,3 +498,51 @@ test('v6.5 /stats: только admin, без raw telegram_id, скрывает 
   assert.ok(!t.includes('Тайный Юзер'), 'пользователь с show_in_leaderboard=FALSE не должен быть в топе');
   assert.ok(!t.includes('111111111') && !t.includes('222222222') && !t.includes('333333333'), 'raw telegram_id не должен попадать в отчёт');
 });
+
+test('v6.5 photo: случайные фото НЕ сохраняются; в режиме /article или с подписью /article — сохраняются в макс. разрешении', () => {
+  const env = setup();
+  env.folder('TEST_SPARK');
+  // Случайное фото без /article -> НЕ сохраняется
+  env.post(env.photo(USERS.author, 'просто мем'));
+  assert.equal(env.folders.TEST_SPARK.created.length, 0);
+  assert.match(env.lastText(), /не засоряют папки/);
+
+  // reader заблокирован
+  env.post(env.photo(USERS.reader, '/article'));
+  assert.equal(env.folders.TEST_SPARK.created.length, 0);
+  assert.match(env.lastText(), /бот сообщества АТО/);
+
+  // В режиме /article -> сохраняется и режим остаётся открытым
+  env.post(env.msg(USERS.author, '/article'));
+  env.resetCalls();
+  env.post(env.photo(USERS.author, 'обложка'));
+  assert.equal(env.folders.TEST_SPARK.created.length, 1);
+  assert.match(env.lastText(), /Фото сохранено/);
+  assert.equal(env.ctx.getPendingAction_(String(USERS.author.id)), 'article');
+
+  // Подпись /article вне режима (новое содержимое — обходим дедуп с другим mock body)
+  env.ctx.clearArticleBuffer_(String(USERS.author.id));
+  env.ctx.setPendingAction_(String(USERS.author.id), '');
+  const realFetch = env.ctx.UrlFetchApp.fetch;
+  env.ctx.UrlFetchApp.fetch = (url, opts) => {
+    const r = realFetch(url, opts);
+    if (String(url).includes('/file/')) {
+      return { getResponseCode: () => 200, getContentText: () => '', getBlob: () => ({ getBytes: () => Array.from(Buffer.from('JPG_2')), getName: () => 'p.jpg', setName() { return this; } }) };
+    }
+    return r;
+  };
+  env.post(env.photo(USERS.editor, '/article иллюстрация к теме'));
+  assert.equal(env.folders.TEST_SPARK.created.length, 2);
+});
+
+test('v6.5 /help: простой понятный текст без технарского жаргона', () => {
+  const env = setup();
+  for (const role of ['author', 'smm', 'editor', 'admin']) {
+    env.resetCalls();
+    env.post(env.msg(USERS[role], '/help'));
+    const t = env.lastText();
+    assert.ok(!/GEMINI_API_KEY|Script Properties|workflow_dispatch/i.test(t), role + ' help слишком технический: ' + t);
+  }
+  env.post(env.msg(USERS.author, '/help'));
+  assert.match(env.lastText(), /PDF.*Word.*фото|фото.*голосовое/is);
+});

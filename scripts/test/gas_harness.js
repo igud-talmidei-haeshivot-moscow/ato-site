@@ -308,6 +308,10 @@ function createEnv(options = {}) {
       api._uid = (api._uid || 1000) + 1;
       return { update_id: api._uid, message: { message_id: api._uid, date: 1, chat: { id: from.id, type: 'private' }, from: { id: from.id, username: from.username, first_name: from.name || 'T' }, voice: { file_id: fileId, mime_type: 'audio/ogg', duration: 5 } } };
     },
+    photo(from, caption = '', fileId = 'p_hi_1') {
+      api._uid = (api._uid || 1000) + 1;
+      return { update_id: api._uid, message: { message_id: api._uid, date: 1, chat: { id: from.id, type: 'private' }, from: { id: from.id, username: from.username, first_name: from.name || 'T' }, caption, photo: [{ file_id: 'p_lo', width: 90, height: 90 }, { file_id: fileId, width: 1280, height: 960 }] } };
+    },
     cb(from, data) {
       api._uid = (api._uid || 1000) + 1;
       return { update_id: api._uid, callback_query: { id: 'cb' + api._uid, from: { id: from.id, username: from.username, first_name: from.name || 'T' }, data, message: { message_id: api._uid, chat: { id: from.id, type: 'private' } } } };

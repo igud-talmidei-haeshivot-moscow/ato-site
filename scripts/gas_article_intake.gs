@@ -194,7 +194,7 @@ function doPost(e) {
       dbg.text = String(
         payload.callback_query
           ? ('cb:' + (payload.callback_query.data || ''))
-          : (srcMsg.text || srcMsg.caption || (srcMsg.voice ? '[voice]' : (srcMsg.document ? '[document]' : '')))
+          : (srcMsg.text || srcMsg.caption || (srcMsg.voice ? '[voice]' : (srcMsg.photo ? '[photo]' : (srcMsg.document ? '[document]' : ''))))
       ).slice(0, 60);
 
       if (hasProcessedUpdate_(payload.update_id)) {
@@ -2676,6 +2676,7 @@ function handleMessage_(msg, cfg) {
   const msgId = msg.message_id;
   const userKey = sender.id !== undefined ? String(sender.id) : String(chatId);
   const doc = msg.document || null;
+  const photoArr = (Array.isArray(msg.photo) && msg.photo.length) ? msg.photo : null;
   const voice = msg.voice || null;
   const caption = String(msg.caption || '').trim();
   const text = String(msg.text || '').trim();
@@ -2720,6 +2721,40 @@ function handleMessage_(msg, cfg) {
     }
     setDebugBranch_('voice_article');
     saveVoiceSubmission_(cfg, chatId, msgId, sender, voice, caption, role, userKey);
+    return;
+  }
+
+  // Фото (сжатые изображения из Telegram): сохраняем ТОЛЬКО в режиме /article или с подписью /article,
+  // чтобы случайные картинки не засоряли папки редакции
+  if (photoArr) {
+    if (!canUseAction_(role, 'article')) {
+      setDebugBranch_('denied_role_photo');
+      denyRoleMessage_(cfg, chatId, msgId, role);
+      return;
+    }
+    const photoObj = photoArr[photoArr.length - 1];
+    const pCapMatch = caption.match(/^\/article(?:@\w+)?(?:\s+([\s\S]*))?$/i);
+    if (pCapMatch) {
+      setDebugBranch_('photo_article_cmd');
+      clearArticleBuffer_(userKey);
+      setPendingAction_(userKey, '');
+      savePhotoSubmission_(cfg, chatId, msgId, sender, photoObj, (pCapMatch[1] || '').trim(), role, getArticleDest_(userKey));
+      return;
+    }
+    if (getPendingAction_(userKey) === 'article') {
+      setDebugBranch_('photo_article_pending');
+      savePhotoSubmission_(cfg, chatId, msgId, sender, photoObj, caption, role, getArticleDest_(userKey), true);
+      return;
+    }
+    setDebugBranch_('photo_hint');
+    tgSendMessage_(
+      cfg,
+      chatId,
+      '📷 Чтобы сохранить фото в папку редакции, сначала нажмите «' + BTN_ARTICLE + '» или добавьте /article в подпись к фото.\n' +
+      'Так случайные картинки не засоряют папки.',
+      msgId,
+      buildMenuInlineKeyboard_(role)
+    );
     return;
   }
 
@@ -2999,20 +3034,34 @@ function handleMessage_(msg, cfg) {
 
 function sendMenu_(cfg, chatId, replyToMessageId, role) {
   if (role === ROLE_READER) { sendReaderMenu_(cfg, chatId, replyToMessageId); return; }
+  const roleIntros = {
+    author: 'Здесь можно быстро сдать текст, файл (PDF, Word), фото или голосовое в редакцию — и подобрать иллюстрации к статье.',
+    smm: 'Здесь можно за пару кликов собрать черновик поста для канала и сайта — без ручных хэштегов.',
+    editor: 'Здесь собрано всё для работы над выпуском: статьи, фото, правки, вопросы читателей, план и сроки.',
+    admin: 'Полный пульт редакции: статьи и файлы, вопросы читателей, рассылка выпуска, статистика сайта, посты и доступы.',
+  };
   const lines = [
     'Привет! Это редакционный помощник АТО (' + APP_VERSION + '). Ваша роль: ' + getRoleDisplayRu_(role) + '.',
-    'Выберите действие ниже — подробная инструкция есть в кнопке «' + BTN_HELP + '».',
-  ];
+    roleIntros[role] || '',
+    '',
+    'Нажмите нужную кнопку ниже. Короткая памятка «что для чего» — в кнопке «' + BTN_HELP + '».',
+  ].filter(function(l, i) { return l !== '' || i === 2; });
   tgSendMessage_(cfg, chatId, lines.join('\n'), replyToMessageId, buildMenuInlineKeyboard_(role));
 }
 
 function sendArticlePrompt_(cfg, chatId, replyToMessageId, dest) {
   const txt = [
-    'Режим приёма статьи включён (на 30 минут).',
-    '1) Выберите папку кнопкой ниже:',
-    '• ✍️ Редакция спарка — ваш авторский стиль',
-    '• 🔎 Корректура — чужие статьи (только орфография/пунктуация)',
-    '2) Пришлите текст (можно частями → «✅ Сохранить статью»), файл (.docx/.doc/.pdf/.txt) или голосовое.',
+    'Режим приёма открыт на 30 минут.',
+    '1) Выберите папку ниже:',
+    '• ✍️ Редакция спарка — ваш авторский текст',
+    '• 🔎 Корректура — чужой текст (проверяем только ошибки)',
+    '2) Пришлите что угодно из этого:',
+    '• текст (можно несколькими сообщениями → «✅ Сохранить статью»)',
+    '• файл: PDF, Word (.docx/.doc), .txt',
+    '• фото (можно сразу несколько подряд — после отправки режим останется открытым)',
+    '• голосовое сообщение (аудио сохранится, а при подключённой расшифровке станет текстом)',
+    '',
+    'Чтобы закрыть режим, нажмите «❌ Отмена».',
   ].join('\n');
   tgSendMessage_(cfg, chatId, txt, replyToMessageId, buildArticleBufferKeyboard_(dest || 'spark'));
 }
@@ -3217,36 +3266,63 @@ function sendHelp_(cfg, chatId, replyToMessageId, role) {
   let lines = [];
   if (role === ROLE_AUTHOR) {
     lines = [
-      '❓ Как пользоваться ботом (Автор)',
-      '• 📝 Прислать статью (/article) — выберите папку («редакция спарка» или «корректура»), пришлите текст частями (/done), файл или голосовое.',
-      '• 🖼 Подобрать фото (/photos) — напр.: 20 Тевета или 19 Кислева | ссылка',
-      '• ℹ️ Статус (/status) — ваш Telegram ID и роль.',
+      '❓ Что здесь есть (памятка для автора)',
+      '',
+      '• 📝 Прислать статью — главный способ сдать материал. Можно прислать:',
+      '  — обычный текст (хоть в нескольких сообщениях подряд)',
+      '  — файл: PDF, Word (.docx/.doc) или .txt',
+      '  — фото (сначала нажмите кнопку или подпишите /article — так случайные картинки не засоряют папки)',
+      '  — голосовое сообщение',
+      '• 🖼 Подобрать фото — бот поможет найти картинки по теме статьи (например: «20 Тевета»).',
+      '• ℹ️ Статус — покажет вашу роль и ваш Telegram ID.',
+      '',
+      'Команды: /article · /done · /photos · /cancel · /status',
     ];
   } else if (role === ROLE_SMM) {
     lines = [
-      '❓ Как пользоваться ботом (SMM)',
-      '• 📣 Сделать пост (/post) — пошаговый мастер без ручных хэштегов:',
-      '  1) Выберите тип (Обновление сайта, Новости ешивы, Новый выпуск, Спойлер)',
-      '  2) Пришлите 1 короткое сообщение (суть, дату или ссылку)',
-      '  3) Проверьте карточку предпросмотра и нажмите «🚀 Запустить черновик»',
-      '  Старые хэштеги (#обновление_сайта, #новости, #новый_выпуск, #спойлер) при желании тоже продолжают работать.',
-      '• ℹ️ Статус (/status) — ваш Telegram ID и роль.',
+      '❓ Что здесь есть (памятка для SMM)',
+      '',
+      '• 📣 Сделать пост — помощник в 3 простых шага:',
+      '  1) Выбираете тип (Обновление сайта, Новости ешивы, Новый выпуск или Спойлер)',
+      '  2) Пишете 1 короткое сообщение своими словами (что случилось, дата или ссылка)',
+      '  3) Проверяете превью и нажимаете «🚀 Запустить черновик» — теги добавятся сами',
+      '• ℹ️ Статус — покажет вашу роль и ваш Telegram ID.',
+      '',
+      'Команды: /post · /cancel · /status',
     ];
   } else if (role === ROLE_EDITOR) {
     lines = [
-      '❓ Как пользоваться ботом (Редактор)',
-      '• 📝 Прислать статью / голосовое — «редакция спарка» или «корректура»',
-      '• ✅ Применить правки (/apply_fixes) — заменяет (было → стало) в Google Docs и даёт кнопку «Готово к сборке (Льву)»',
-      '• 🔎 Автокорректура (/proofread) — разметка орфографии через Gemini (если задан GEMINI_API_KEY)',
-      '• ❓ Вопросы (/questions) — лента анонимных вопросов (взять в номер, в архив, переслать)',
-      '• 📊 План выпуска (/plan), ✅ Чеклист выпуска (/checklist), ➕ Новая задача (/newtask), ⏰ Дедлайны (/digest)',
+      '❓ Что здесь есть (памятка для редактора)',
+      '',
+      '• 📝 Прислать статью — принимает текст (частями), PDF, Word, фото и голосовые. Фото сохраняются только в режиме приёма или с подписью /article, чтобы лишнее не засоряло папки.',
+      '• 🖼 Подобрать фото — ищет картинки по теме статьи.',
+      '• 📂 Что в работе — последние файлы в папках редакции.',
+      '• 📊 План выпуска — список статей, процент готовности и быстрая смена статуса.',
+      '• ✅ Чеклист выпуска — что уже готово и чего ещё не хватает до сдачи номера.',
+      '• ➕ Новая задача — назначить статью автору и отправить ему напоминание в личку.',
+      '• ⏰ Дедлайны — сводка по горящим срокам (и пинги авторам, если срок близко).',
+      '• ✅ Применить правки — автоматически заменяет пометки (было → стало) в текстах из папки «корректура» и даёт кнопку «Готово к сборке (Льву)».',
+      '• ❓ Вопросы — свежие анонимные вопросы от читателей: можно взять в номер, убрать в архив или переслать автору.',
+      '• ℹ️ Статус — ваша роль и Telegram ID.',
+      '',
+      'Команды: /article · /done · /photos · /queue · /plan · /checklist · /newtask · /digest · /apply_fixes · /questions · /cancel',
     ];
   } else {
     lines = [
-      '❓ Как пользоваться ботом (Администратор)',
-      'Полный доступ: статьи, голосовые (авторасшифровка при заданном GEMINI_API_KEY), корректура (/apply_fixes, /proofread), передача Льву («Готово к сборке»), вопросы (/questions), тихая рассылка выпуска (/release_notify), сводка аудитории (/stats), фото (/photos), посты (/post), очередь (/queue), план (/plan), чеклист (/checklist), задачи (/newtask), дедлайны (/digest) и доступ (/allow).',
-      '📣 Мастер постов (/post): выбор типа → 1 короткое сообщение → предпросмотр с авто-хэштегом → запуск черновика (старые хэштеги и /post <режим> <текст> тоже работают).',
-      'Примеры: /allow 123456789 editor Имя · /allow @user author Имя · /allow @user smm Имя',
+      '❓ Что здесь есть (памятка для администратора)',
+      '',
+      '• 📝 Прислать статью — принимает текст (частями), PDF, Word, фото и голосовые. Фото сохраняются только в режиме приёма или с подписью /article — случайные картинки не засоряют папки.',
+      '• 🖼 Подобрать фото — подбор картинок по теме статьи.',
+      '• 📣 Сделать пост — пошаговая сборка черновика для канала (без ручных тегов).',
+      '• 📂 Что в работе / 📊 План выпуска / ✅ Чеклист выпуска — быстрый обзор папок, статусов и готовности номера.',
+      '• ➕ Новая задача / ⏰ Дедлайны — назначить работу автору и проверить горящие сроки.',
+      '• ✅ Применить правки — применяет (было → стало) в «корректуре» и даёт кнопку «Готово к сборке (Льву)» с подтверждением и уведомлением дизайнеру.',
+      '• ❓ Вопросы — анонимные вопросы читателей (в номер, в архив или переслать автору).',
+      '• 🔔 Рассылка выпуска — тихое уведомление подписчикам о новом номере с превью и защитой от повтора.',
+      '• 📈 Статистика сайта — сводка по читателям (без личных ID и скрытых профилей).',
+      '• 👥 Добавить доступ — как выдать роль участнику команды.',
+      '',
+      'Команды: /article · /photos · /post · /queue · /plan · /checklist · /newtask · /digest · /apply_fixes · /proofread · /questions · /release_notify · /stats · /allow · /status',
     ];
   }
   tgSendMessage_(cfg, chatId, lines.join('\n'), replyToMessageId, buildMenuInlineKeyboard_(role));
@@ -3366,6 +3442,39 @@ function saveDocumentSubmission_(cfg, chatId, msgId, sender, doc, captionText, r
     return true;
   } catch (err) {
     tgSendMessage_(cfg, chatId, 'Ошибка сохранения файла: ' + (err && err.message ? err.message : String(err)), msgId, buildMenuInlineKeyboard_(role));
+    return false;
+  }
+}
+
+function savePhotoSubmission_(cfg, chatId, msgId, sender, photoObj, captionText, role, selectedDest, keepOpen) {
+  try {
+    const dateStr = formatDateMoscow_();
+    const authorDisplay = getDisplayAuthorName_(sender, cfg);
+    const authorSlug = sanitizeFilenamePart_(authorDisplay, 'АТО', 30);
+    const routing = resolveDestination_(captionText, cfg, selectedDest);
+    const nameHint = captionText ? sanitizeFilenamePart_(captionText, 'img', 40) : String(msgId || Date.now());
+    const finalName = dateStr + '_' + authorSlug + '_photo_' + nameHint + '.jpg';
+    const blob = tgDownloadFileBlob_(cfg.botToken, photoObj.file_id, finalName);
+    const bytes = blob.getBytes();
+    const hashHex = sha256Hex_(bytes);
+    if (isDuplicateContent_(hashHex)) {
+      tgSendMessage_(cfg, chatId, 'Это фото уже было недавно сохранено (дубликат).', msgId, buildMenuInlineKeyboard_(role));
+      return true;
+    }
+    const file = DriveApp.getFolderById(routing.folderId).createFile(blob).setName(finalName);
+    markContentProcessed_(hashHex);
+    const lines = [
+      '📷 Фото сохранено в «' + routing.folderName + '»',
+      'Файл: ' + finalName,
+      file.getUrl(),
+    ];
+    if (keepOpen) {
+      lines.push('', 'Можете прислать ещё фото/файл или нажать «❌ Отмена» (/cancel), чтобы закрыть режим приёма.');
+    }
+    tgSendMessage_(cfg, chatId, lines.join('\n'), msgId, buildSavedArticleKeyboard_(file.getId(), routing.isLayout, role));
+    return true;
+  } catch (err) {
+    tgSendMessage_(cfg, chatId, 'Ошибка сохранения фото: ' + (err && err.message ? err.message : String(err)), msgId, buildMenuInlineKeyboard_(role));
     return false;
   }
 }
