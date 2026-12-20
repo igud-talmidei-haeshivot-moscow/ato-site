@@ -7,10 +7,6 @@ const NEWS_CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vTAAuPFgjW
 const QUOTES_CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vTAAuPFgjW2LESsVaPw7HYqytvR-3uGhouUlH-0jDbw6sz_UMrWhK2vWi5tBBh4Re17DeG-6mzIcQmT/pub?gid=1487106234&single=true&output=csv";
 const QUIZZES_CSV_URL = "https://docs.google.com/spreadsheets/d/1LfdjFX7AtPS-s8mzWMTcWnDHw6ABnSsO6uHakRDrdG4/gviz/tq?tqx=out:csv&sheet=Quizzes";
 const DONATION_URL = "https://t.me/ATO_Moscow";
-const AUTH_API_URL = (typeof window !== "undefined" && window.ATO_AUTH_API_URL
-  ? String(window.ATO_AUTH_API_URL)
-  : "https://ato-tg-bot.sovkovegor18.workers.dev").trim().replace(/\/+$/, "");
-const TG_LOGIN_BOT_USERNAME = "TG_TOKEN_ATObot";
 // ===========================================================
 
 let allArticles = [];
@@ -26,124 +22,7 @@ let currentAuthor = "ALL";
 let currentNigunCollection = "ALL";
 let currentNigunCategory = "ALL";
 let currentNewsCategory = "ALL";
-let currentCalendarFilter = null;
 let sheetsLoadFailed = false;
-
-const ATO_BOT_URL = "https://t.me/TG_TOKEN_ATObot";
-const BOOKMARKS_STORAGE_KEY = "ato_bookmarks_v1";
-const LAST_NIGUN_STORAGE_KEY = "ato_last_nigun_v1";
-const QUIZ_BEST_STORAGE_KEY = "ato_quiz_best_v1";
-
-function readJsonStorage(key, fallback) {
-  try {
-    const raw = localStorage.getItem(key);
-    return raw ? JSON.parse(raw) : fallback;
-  } catch (_) {
-    return fallback;
-  }
-}
-
-function writeJsonStorage(key, value) {
-  try {
-    localStorage.setItem(key, JSON.stringify(value));
-  } catch (_) {}
-}
-
-let toastTimer = null;
-function showAtoToast(message) {
-  const el = document.getElementById("atoToast");
-  if (!el || !message) return;
-  el.textContent = message;
-  el.classList.add("visible");
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => {
-    el.classList.remove("visible");
-  }, 2400);
-}
-
-function getBookmarksState() {
-  const parsed = readJsonStorage(BOOKMARKS_STORAGE_KEY, null);
-  return {
-    articles: Array.isArray(parsed?.articles) ? parsed.articles : [],
-    nigunim: Array.isArray(parsed?.nigunim) ? parsed.nigunim : []
-  };
-}
-
-function getArticleBookmarkId(item) {
-  return item ? `article-${item.id}` : "";
-}
-
-function isArticleBookmarked(item) {
-  const id = getArticleBookmarkId(item);
-  return id ? getBookmarksState().articles.includes(id) : false;
-}
-
-function isNigunBookmarked(item) {
-  return item?.key ? getBookmarksState().nigunim.includes(item.key) : false;
-}
-
-function toggleArticleBookmark(item) {
-  const id = getArticleBookmarkId(item);
-  if (!id) return false;
-  const state = getBookmarksState();
-  const exists = state.articles.includes(id);
-  state.articles = exists ? state.articles.filter(x => x !== id) : [...state.articles, id];
-  writeJsonStorage(BOOKMARKS_STORAGE_KEY, state);
-  showAtoToast(exists ? "Удалено из избранного" : "Добавлено в избранное ★");
-  return !exists;
-}
-
-function toggleNigunBookmark(item) {
-  if (!item?.key) return false;
-  const state = getBookmarksState();
-  const exists = state.nigunim.includes(item.key);
-  state.nigunim = exists ? state.nigunim.filter(x => x !== item.key) : [...state.nigunim, item.key];
-  writeJsonStorage(BOOKMARKS_STORAGE_KEY, state);
-  showAtoToast(exists ? "Нигун удалён из избранного" : "Нигун добавлен в избранное ★");
-  return !exists;
-}
-
-function toTagSlug(raw) {
-  return (raw || "")
-    .toLowerCase()
-    .trim()
-    .replace(/[^a-z0-9а-яё-]+/gi, "-")
-    .replace(/^-+|-+$/g, "");
-}
-
-function getItemDeepSlug(item, isIssue) {
-  const fallback = isIssue ? `issue-${item.id}` : `article-${item.id}`;
-  const tags = (item.calendarTags || "")
-    .split(",")
-    .map(normalizeCalendarTag)
-    .filter(Boolean);
-  if (tags.length > 0) {
-    const primaryTag = tags[0];
-    const pool = [...allIssues, ...allArticles];
-    const sameTagCount = pool.filter(x =>
-      (x.calendarTags || "")
-        .split(",")
-        .map(normalizeCalendarTag)
-        .includes(primaryTag)
-    ).length;
-    if (sameTagCount === 1) {
-      const slug = toTagSlug(primaryTag);
-      if (slug) return slug;
-    }
-  }
-  return fallback;
-}
-
-function scrollToAndHighlightCard(selectorValue) {
-  if (!selectorValue) return;
-  requestAnimationFrame(() => {
-    const target = document.querySelector(`[data-item-slug="${CSS.escape(selectorValue)}"], [data-item-key="${CSS.escape(selectorValue)}"]`);
-    if (!target) return;
-    target.scrollIntoView({ behavior: "smooth", block: "center" });
-    target.classList.add("card-deep-highlight");
-    setTimeout(() => target.classList.remove("card-deep-highlight"), 2600);
-  });
-}
 
 function sanitizeUrl(url) {
   const clean = (url || "").trim();
@@ -223,7 +102,6 @@ function handleHashNavigation() {
       setActiveButton(issuesBtn);
       renderRubricSubBar(allArticles);
       renderContent();
-      scrollToAndHighlightCard(`issue-${item.id}`);
       openPdfReader(item.title, item.link, `issue-${idx + 1}`);
     }
     return;
@@ -236,13 +114,10 @@ function handleHashNavigation() {
     if (item && sanitizeUrl(item.link)) {
       currentMode = "ARTICLES";
       currentRubric = "ALL";
-      currentAuthor = "ALL";
-      currentCalendarFilter = null;
       const articlesBtn = document.querySelector('#mainTabs [data-mode="ARTICLES"]');
       setActiveButton(articlesBtn);
       renderRubricSubBar(allArticles);
       renderContent();
-      scrollToAndHighlightCard(`article-${item.id}`);
       openPdfReader(item.title, item.link, `article-${idx + 1}`);
     }
     return;
@@ -287,48 +162,6 @@ function handleHashNavigation() {
     const matched = allArticles.find(a => a.author && toAuthorSlug(a.author).toLowerCase() === requestedSlug);
     if (matched) {
       filterByAuthor(matched.author, false);
-    }
-    return;
-  }
-
-  // Семантические дип-линки: #10-tevet, #vayigash или слаг заголовка
-  const requestedTagSlug = toTagSlug(decodeURIComponent(hash));
-  if (!requestedTagSlug) return;
-
-  const matchesItemSlug = (item, isIssue) => {
-    if (getItemDeepSlug(item, isIssue) === requestedTagSlug) return true;
-    const tags = (item.calendarTags || "").split(",").map(normalizeCalendarTag).filter(Boolean);
-    if (tags.some(t => toTagSlug(t) === requestedTagSlug)) return true;
-    return toTagSlug(item.title) === requestedTagSlug;
-  };
-
-  const matchedArticles = allArticles.filter(a => matchesItemSlug(a, false));
-  const matchedIssues = allIssues.filter(i => matchesItemSlug(i, true));
-
-  if (matchedArticles.length > 0) {
-    currentMode = "ARTICLES";
-    currentRubric = "ALL";
-    currentAuthor = "ALL";
-    currentCalendarFilter = matchedArticles.length > 1
-      ? { label: decodeURIComponent(hash).replace(/-/g, " "), keys: new Set(matchedArticles.map(a => `article-${a.id}`)) }
-      : null;
-    setActiveButton(document.querySelector('#mainTabs [data-mode="ARTICLES"]'));
-    renderRubricSubBar(allArticles);
-    renderContent();
-    const first = matchedArticles[0];
-    scrollToAndHighlightCard(`article-${first.id}`);
-    if (matchedArticles.length === 1 && sanitizeUrl(first.link)) {
-      openPdfReader(first.title, first.link, requestedTagSlug);
-    }
-  } else if (matchedIssues.length > 0) {
-    currentMode = "ISSUES";
-    setActiveButton(document.querySelector('#mainTabs [data-mode="ISSUES"]'));
-    renderRubricSubBar(allArticles);
-    renderContent();
-    const first = matchedIssues[0];
-    scrollToAndHighlightCard(`issue-${first.id}`);
-    if (matchedIssues.length === 1 && sanitizeUrl(first.link)) {
-      openPdfReader(first.title, first.link, requestedTagSlug);
     }
   }
 }
@@ -436,13 +269,11 @@ function setActiveButton(targetBtn) {
   if (targetBtn) targetBtn.classList.add("active");
   const searchEl = document.getElementById("searchInput");
   searchEl.style.display = (currentMode === "DONATE" || currentMode === "ABOUT" || currentMode === "QUIZZES") ? "none" : "block";
-  const placeholders = {
-    NIGUNIM: "Поиск нигуна (название или том)...",
-    NEWS: "Поиск по новостям и публикациям...",
-    ISSUES: "Поиск по выпускам и номерам...",
-    ARTICLES: "Поиск по статьям и авторам..."
-  };
-  searchEl.placeholder = placeholders[currentMode] || placeholders.ARTICLES;
+  if (currentMode === "NIGUNIM") {
+    searchEl.placeholder = "Поиск нигуна по названию или тому...";
+  } else {
+    searchEl.placeholder = "Поиск по статьям и авторам...";
+  }
 }
 
 function renderRubricSubBar(articles) {
@@ -455,7 +286,6 @@ function renderRubricSubBar(articles) {
   }
 
   const rubrics = ["ALL", ...new Set(articles.map(item => item.rubric).filter(Boolean))];
-  const favCount = articles.filter(isArticleBookmarked).length;
   subBar.innerHTML = "";
 
   rubrics.forEach(rubric => {
@@ -465,24 +295,11 @@ function renderRubricSubBar(articles) {
     btn.textContent = rubric === "ALL" ? "Все рубрики" : rubric;
     btn.onclick = () => {
       currentRubric = rubric;
-      currentCalendarFilter = null;
       renderRubricSubBar(articles);
       renderContent();
     };
     subBar.appendChild(btn);
   });
-
-  const favBtn = document.createElement("button");
-  favBtn.type = "button";
-  favBtn.className = currentRubric === "FAVORITES" ? "sub-btn fav-sub-btn active" : "sub-btn fav-sub-btn";
-  favBtn.textContent = `★ Избранное (${favCount})`;
-  favBtn.onclick = () => {
-    currentRubric = "FAVORITES";
-    currentCalendarFilter = null;
-    renderRubricSubBar(articles);
-    renderContent();
-  };
-  subBar.appendChild(favBtn);
 }
 
 function setupFilters(articles) {
@@ -493,12 +310,11 @@ function setupFilters(articles) {
       if (currentMode === "ARTICLES") {
         currentRubric = "ALL";
         currentAuthor = "ALL";
-        currentCalendarFilter = null;
         if (window.location.hash && /^#author-/i.test(window.location.hash)) {
           history.replaceState(null, "", window.location.pathname + window.location.search);
         }
       }
-      if (currentMode === "NIGUNIM") {
+     if (currentMode === "NIGUNIM") {
         currentNigunCollection = "ALL";
         currentNigunCategory = "ALL";
       }
@@ -516,7 +332,6 @@ const baseUrl = `${window.location.origin}${window.location.pathname}`;
 const fullUrl = hashSlug ? `${baseUrl}#${hashSlug}` : baseUrl;
 try {
 await navigator.clipboard.writeText(fullUrl);
-showAtoToast("Ссылка скопирована ✓");
 if (btnEl) {
 btnEl.classList.add("copied");
 btnEl.textContent = "✓ Скопировано";
@@ -530,15 +345,6 @@ prompt("Скопируйте прямую ссылку:", fullUrl);
 }
 }
 
-function truncateAtWord(text, maxLen) {
-  const clean = (text || "").replace(/\s+/g, " ").trim();
-  if (clean.length <= maxLen) return clean;
-  const sliced = clean.slice(0, maxLen);
-  const lastSpace = sliced.lastIndexOf(" ");
-  const cut = lastSpace > Math.floor(maxLen * 0.6) ? sliced.slice(0, lastSpace) : sliced;
-  return `${cut.replace(/[,.;:!?—–-]+$/, "").trim()}…`;
-}
-
 function renderFeaturedIssue() {
 const slot = document.getElementById("featuredIssueSlot");
 if (!slot) return;
@@ -550,7 +356,8 @@ return;
 
 const slug = `issue-${latest.id}`;
 const metaBadge = [latest.type || "Выпуск", latest.period].filter(Boolean).join(" • ");
-const shortDesc = truncateAtWord(latest.desc, 195);
+const rawDesc = (latest.desc || "").replace(/\s+/g, " ").trim();
+const shortDesc = rawDesc.length > 195 ? `${rawDesc.slice(0, 192).trim()}…` : rawDesc;
 
 slot.innerHTML = `
 <section class="featured-issue-banner" aria-label="Свежий выпуск номера">
@@ -749,27 +556,18 @@ async function renderCalendarContextWidget() {
       matched.push({ ...item, badgeText, priority });
     };
 
-    const currentDateTopicMatches = [];
-    const todayLower = todayRuLabel.toLowerCase();
-    const parashaLower = currentParashaRu ? currentParashaRu.toLowerCase() : "";
-
     pool.forEach(item => {
       const titleLower = (item.title || "").toLowerCase();
-      const matchedToday = item.tags.includes(todayTag);
-      const matchedParasha = Boolean(currentParashaTag && item.tags.includes(currentParashaTag));
 
-      if (matchedToday) {
-        const badge = titleLower.includes(todayLower) ? "Сегодня" : `Сегодня • ${todayRuLabel}`;
+      if (item.tags.includes(todayTag)) {
+        const badge = titleLower.includes(todayRuLabel.toLowerCase()) ? "Сегодня" : `Сегодня • ${todayRuLabel}`;
         tryAddMatch(item, badge, 1);
       }
-      if (matchedParasha) {
-        const badge = (parashaLower && titleLower.includes(parashaLower))
+      if (currentParashaTag && item.tags.includes(currentParashaTag)) {
+        const badge = (currentParashaRu && titleLower.includes(currentParashaRu.toLowerCase()))
           ? "Глава недели"
           : `Глава ${currentParashaRu}`;
         tryAddMatch(item, badge, 2);
-      }
-      if (matchedToday || matchedParasha) {
-        currentDateTopicMatches.push(item);
       }
       for (const hTag of holidayTags) {
         if (item.tags.includes(hTag)) {
@@ -787,22 +585,7 @@ async function renderCalendarContextWidget() {
       }
     });
 
-    // Дополнительное совпадение по тексту/заголовку статей для текущей даты Тевета или главы
-    const articleDateMatches = allArticles.filter(a => {
-      const hay = `${a.calendarTags || ""} ${a.title || ""} ${a.desc || ""}`.toLowerCase();
-      return (todayTag && hay.includes(todayTag)) ||
-        (todayLower && hay.includes(todayLower)) ||
-        (currentParashaTag && hay.includes(normalizeCalendarTag(currentParashaTag))) ||
-        (parashaLower && hay.includes(parashaLower));
-    });
-
-    const jumpKeys = new Set();
-    currentDateTopicMatches.forEach(m => {
-      if (!m.isIssue) jumpKeys.add(`article-${m.id}`);
-    });
-    articleDateMatches.forEach(a => jumpKeys.add(`article-${a.id}`));
-
-    if (matched.length === 0 && jumpKeys.size === 0) {
+    if (matched.length === 0) {
       slot.innerHTML = "";
       return;
     }
@@ -822,7 +605,7 @@ async function renderCalendarContextWidget() {
 
     const gridEl = document.getElementById("calendarContextGrid");
     topItems.forEach(item => {
-      const slug = item.isIssue ? `issue-${item.id}` : getItemDeepSlug(item, false);
+      const slug = item.isIssue ? `issue-${item.id}` : `article-${item.id}`;
       const chip = document.createElement("button");
       chip.type = "button";
       chip.className = "calendar-strip-chip";
@@ -835,25 +618,6 @@ async function renderCalendarContextWidget() {
       chip.onclick = () => openPdfReader(item.title, item.link, slug);
       gridEl.appendChild(chip);
     });
-
-    if (jumpKeys.size > 0) {
-      const jumpLabel = currentParashaRu ? `Глава ${currentParashaRu}` : todayRuLabel;
-      const jumpBtn = document.createElement("button");
-      jumpBtn.type = "button";
-      jumpBtn.className = "calendar-strip-jump";
-      jumpBtn.textContent = `К материалам: ${jumpLabel} (${jumpKeys.size}) →`;
-      jumpBtn.onclick = () => {
-        currentMode = "ARTICLES";
-        currentRubric = "ALL";
-        currentAuthor = "ALL";
-        currentCalendarFilter = { label: jumpLabel, keys: jumpKeys };
-        setActiveButton(document.querySelector('#mainTabs [data-mode="ARTICLES"]'));
-        renderRubricSubBar(allArticles);
-        renderContent();
-        document.getElementById("mainTabs")?.scrollIntoView({ behavior: "smooth", block: "start" });
-      };
-      gridEl.appendChild(jumpBtn);
-    }
   } catch (err) {
     console.warn("Calendar context widget skipped:", err);
     if (slot) slot.innerHTML = "";
@@ -1020,166 +784,10 @@ function resolveNigunArticle(track) {
   };
 }
 
-let currentTrackObject = null;
-let resumeBannerDismissed = false;
-let pendingAudioSeekTime = null;
-let lastSavedAudioTime = -1;
-let mediaSessionBound = false;
-
-function saveLastNigunState(track, position, duration) {
-  if (!track || !track.audio) return;
-  const safePos = isFinite(position) && position > 0 ? Math.floor(position) : 0;
-  const safeDur = isFinite(duration) && duration > 0 ? Math.floor(duration) : 0;
-  const normalizedPos = (safeDur > 5 && safeDur - safePos < 3) ? 0 : safePos;
-  writeJsonStorage(LAST_NIGUN_STORAGE_KEY, {
-    key: track.key || "",
-    id: track.id || null,
-    title: track.title || "Нигун",
-    category: track.category || "Сообщество АТО",
-    audio: track.audio,
-    articleLink: track.articleLink || "",
-    position: normalizedPos,
-    duration: safeDur,
-    updatedAt: Date.now()
-  });
-}
-
-function updateMediaSessionMetadata(track) {
-  if (!("mediaSession" in navigator) || typeof MediaMetadata === "undefined" || !track) return;
-  try {
-    const absLogo = new URL("logo.png", window.location.href).href;
-    const abs192 = new URL("icon-192.png", window.location.href).href;
-    const abs512 = new URL("icon-512.png", window.location.href).href;
-    navigator.mediaSession.metadata = new MediaMetadata({
-      title: track.title || "Нигун",
-      artist: track.category || "Сообщество АТО",
-      album: "Игуд Талмидей а-Ешивот • תשפ״ז",
-      artwork: [
-        { src: abs192, sizes: "192x192", type: "image/png" },
-        { src: abs512, sizes: "512x512", type: "image/png" },
-        { src: absLogo, sizes: "512x341", type: "image/png" }
-      ]
-    });
-  } catch (_) {}
-}
-
-function syncMediaSessionPlaybackState() {
-  if (!("mediaSession" in navigator)) return;
-  try {
-    navigator.mediaSession.playbackState = !nigunAudio.src
-      ? "none"
-      : (nigunAudio.paused ? "paused" : "playing");
-  } catch (_) {}
-}
-
-function setupMediaSessionHandlers() {
-  if (mediaSessionBound || !("mediaSession" in navigator)) return;
-  mediaSessionBound = true;
-  const playBtn = document.getElementById("nigunPlayPauseBtn");
-  const handlers = {
-    play: () => {
-      if (!nigunAudio.src) return;
-      nigunAudio.play().then(() => {
-        if (playBtn) playBtn.textContent = "❚❚";
-        updateActiveTrackHighlight();
-        syncMediaSessionPlaybackState();
-      }).catch(() => {});
-    },
-    pause: () => {
-      nigunAudio.pause();
-      if (playBtn) playBtn.textContent = "▶";
-      updateActiveTrackHighlight();
-      syncMediaSessionPlaybackState();
-    },
-    previoustrack: () => playPrevTrack(),
-    nexttrack: () => playNextTrack(false),
-    seekto: (details) => {
-      if (details && isFinite(details.seekTime) && isFinite(nigunAudio.duration)) {
-        nigunAudio.currentTime = Math.max(0, Math.min(details.seekTime, nigunAudio.duration));
-      }
-    }
-  };
-  Object.entries(handlers).forEach(([action, fn]) => {
-    try {
-      navigator.mediaSession.setActionHandler(action, fn);
-    } catch (_) {}
-  });
-}
-
-function renderResumeNigunBanner() {
-  const slot = document.getElementById("resumeNigunSlot");
-  if (!slot) return;
-  const saved = readJsonStorage(LAST_NIGUN_STORAGE_KEY, null);
-  if (!saved || !saved.audio || resumeBannerDismissed || currentTrackKey) {
-    slot.innerHTML = "";
-    return;
-  }
-
-  const timeInfo = saved.position > 0
-    ? ` (${formatAudioTime(saved.position)}${saved.duration > 0 ? ` / ${formatAudioTime(saved.duration)}` : ""})`
-    : "";
-
-  slot.innerHTML = "";
-  const banner = document.createElement("section");
-  banner.className = "resume-nigun-banner";
-  banner.setAttribute("aria-label", "Продолжить прослушивание нигуна");
-
-  const info = document.createElement("div");
-  info.className = "resume-nigun-info";
-
-  const label = document.createElement("span");
-  label.className = "resume-nigun-pill";
-  label.textContent = "♪ Продолжить слушать";
-
-  const trackName = document.createElement("span");
-  trackName.className = "resume-nigun-title";
-  trackName.textContent = `${saved.title || "Нигун"}${timeInfo}`;
-
-  info.append(label, trackName);
-
-  const actions = document.createElement("div");
-  actions.className = "resume-nigun-actions";
-
-  const resumeBtn = document.createElement("button");
-  resumeBtn.type = "button";
-  resumeBtn.className = "quote-btn primary";
-  resumeBtn.textContent = "▶ Продолжить";
-  resumeBtn.onclick = () => {
-    const matched = allNigunim.find(t => (saved.key && t.key === saved.key) || (saved.audio && t.audio === saved.audio));
-    pendingAudioSeekTime = saved.position > 0 ? saved.position : null;
-    resumeBannerDismissed = true;
-    slot.innerHTML = "";
-    if (matched) {
-      playNigunFromList(matched, allNigunim);
-    } else {
-      playNigunFromList(saved, [saved]);
-    }
-  };
-
-  const dismissBtn = document.createElement("button");
-  dismissBtn.type = "button";
-  dismissBtn.className = "resume-nigun-close";
-  dismissBtn.setAttribute("aria-label", "Скрыть плашку");
-  dismissBtn.title = "Скрыть";
-  dismissBtn.textContent = "✕";
-  dismissBtn.onclick = () => {
-    resumeBannerDismissed = true;
-    slot.innerHTML = "";
-  };
-
-  actions.append(resumeBtn, dismissBtn);
-  banner.append(info, actions);
-  slot.appendChild(banner);
-}
-
 function playTrackObject(track) {
   if (!track) return;
   const src = resolveAudioSrc(track.audio);
   if (!src) return;
-
-  setupMediaSessionHandlers();
-  currentTrackObject = track;
-  lastSavedAudioTime = -1;
 
   const bar = document.getElementById("nigunPlayerBar");
   const titleEl = document.getElementById("nigunPlayerTitle");
@@ -1198,12 +806,6 @@ function playTrackObject(track) {
   curTimeEl.textContent = "0:00";
   durTimeEl.textContent = "...";
   playBtn.textContent = "❚❚";
-
-  const resumeSlot = document.getElementById("resumeNigunSlot");
-  if (resumeSlot) resumeSlot.innerHTML = "";
-
-  updateMediaSessionMetadata(track);
-  saveLastNigunState(track, pendingAudioSeekTime || 0, 0);
 
   if (downloadBtn) {
     downloadBtn.href = src;
@@ -1235,13 +837,11 @@ const resolvedArticle = resolveNigunArticle(track);
     .then(() => {
       playBtn.textContent = "❚❚";
       updateActiveTrackHighlight();
-      syncMediaSessionPlaybackState();
     })
     .catch(() => {
       playBtn.textContent = "▶";
       durTimeEl.textContent = "Ошибка файла";
       updateActiveTrackHighlight();
-      syncMediaSessionPlaybackState();
     });
 
   bar.classList.add("open");
@@ -1314,15 +914,9 @@ function playPrevTrack() {
 }
 
 function closeNigunPlayer() {
-  if (currentTrackObject && isFinite(nigunAudio.currentTime)) {
-    saveLastNigunState(currentTrackObject, nigunAudio.currentTime, nigunAudio.duration);
-  }
   nigunAudio.pause();
   nigunAudio.src = "";
   currentTrackKey = "";
-  currentTrackObject = null;
-  pendingAudioSeekTime = null;
-  syncMediaSessionPlaybackState();
   const bar = document.getElementById("nigunPlayerBar");
   if (bar) bar.classList.remove("open");
   document.body.classList.remove("player-open");
@@ -1393,38 +987,15 @@ nigunAudio.addEventListener("timeupdate", () => {
   progressSlider.value = (nigunAudio.currentTime / nigunAudio.duration) * 100;
   curTimeLabel.textContent = formatAudioTime(nigunAudio.currentTime);
   durTimeLabel.textContent = formatAudioTime(nigunAudio.duration);
-  if (currentTrackObject && Math.abs(nigunAudio.currentTime - lastSavedAudioTime) >= 3) {
-    lastSavedAudioTime = nigunAudio.currentTime;
-    saveLastNigunState(currentTrackObject, nigunAudio.currentTime, nigunAudio.duration);
-  }
 });
 
 nigunAudio.addEventListener("loadedmetadata", () => {
-  if (pendingAudioSeekTime !== null && isFinite(nigunAudio.duration)) {
-    nigunAudio.currentTime = Math.max(0, Math.min(pendingAudioSeekTime, Math.max(0, nigunAudio.duration - 2)));
-    pendingAudioSeekTime = null;
-  }
-  curTimeLabel.textContent = formatAudioTime(nigunAudio.currentTime);
+  curTimeLabel.textContent = "0:00";
   durTimeLabel.textContent = formatAudioTime(nigunAudio.duration);
 });
 
-nigunAudio.addEventListener("play", syncMediaSessionPlaybackState);
-nigunAudio.addEventListener("pause", () => {
-  syncMediaSessionPlaybackState();
-  if (currentTrackObject && isFinite(nigunAudio.currentTime)) {
-    saveLastNigunState(currentTrackObject, nigunAudio.currentTime, nigunAudio.duration);
-  }
-});
-
 nigunAudio.addEventListener("ended", () => {
-  syncMediaSessionPlaybackState();
   playNextTrack(true);
-});
-
-window.addEventListener("pagehide", () => {
-  if (currentTrackObject && isFinite(nigunAudio.currentTime)) {
-    saveLastNigunState(currentTrackObject, nigunAudio.currentTime, nigunAudio.duration);
-  }
 });
 
 if (progressSlider) {
@@ -1560,14 +1131,12 @@ function renderNigunimSection(area, query) {
   });
   const collections = [...collectionCounts.keys()];
 
-  if (currentNigunCollection !== "ALL" && currentNigunCollection !== "FAVORITES" && !collectionCounts.has(currentNigunCollection)) {
+  if (currentNigunCollection !== "ALL" && !collectionCounts.has(currentNigunCollection)) {
     currentNigunCollection = "ALL";
     currentNigunCategory = "ALL";
   }
 
-  const favNigunCount = enriched.filter(isNigunBookmarked).length;
-
-  // 1-й уровень: Все нигуним | Нихоах | (будущие сборники) | Избранное
+  // 1-й уровень: Все нигуним | Нихоах | (будущие сборники)
   const collectionsBar = document.createElement("div");
   collectionsBar.className = "sub-filters nigun-collections-bar";
 
@@ -1585,21 +1154,10 @@ function renderNigunimSection(area, query) {
     };
     collectionsBar.appendChild(btn);
   });
-
-  const favColBtn = document.createElement("button");
-  favColBtn.type = "button";
-  favColBtn.className = currentNigunCollection === "FAVORITES" ? "sub-btn fav-sub-btn active" : "sub-btn fav-sub-btn";
-  favColBtn.textContent = `★ Избранное (${favNigunCount})`;
-  favColBtn.onclick = () => {
-    currentNigunCollection = "FAVORITES";
-    currentNigunCategory = "ALL";
-    renderContent();
-  };
-  collectionsBar.appendChild(favColBtn);
   area.appendChild(collectionsBar);
 
   // 2-й уровень: Тома / подкатегории (показывается только внутри выбранного сборника)
-  if (currentNigunCollection !== "ALL" && currentNigunCollection !== "FAVORITES") {
+  if (currentNigunCollection !== "ALL") {
     const inCollection = enriched.filter(item => item.collection === currentNigunCollection);
     const uniqueSubCats = [...new Set(inCollection.map(item => item.subCategory).filter(Boolean))]
       .sort((a, b) => a.localeCompare(b, "ru", { numeric: true }));
@@ -1628,9 +1186,8 @@ function renderNigunimSection(area, query) {
   }
 
   const filtered = enriched.filter(item => {
-    const matchCollection = currentNigunCollection === "ALL"
-      || (currentNigunCollection === "FAVORITES" ? isNigunBookmarked(item) : item.collection === currentNigunCollection);
-    const matchSub = currentNigunCollection === "FAVORITES" || currentNigunCategory === "ALL" || item.subCategory === currentNigunCategory;
+    const matchCollection = currentNigunCollection === "ALL" || item.collection === currentNigunCollection;
+    const matchSub = currentNigunCategory === "ALL" || item.subCategory === currentNigunCategory;
     const matchQuery = !query ||
       item.title.toLowerCase().includes(query) ||
       item.collection.toLowerCase().includes(query) ||
@@ -1642,9 +1199,7 @@ function renderNigunimSection(area, query) {
   if (filtered.length === 0) {
     const emptyBox = document.createElement("div");
     emptyBox.className = "status-box";
-    emptyBox.textContent = currentNigunCollection === "FAVORITES"
-      ? "В избранном пока нет нигунов. Нажмите ☆ рядом с любым нигуном, чтобы сохранить его."
-      : "Нигуны по вашему запросу не найдены";
+    emptyBox.textContent = "Нигуны по вашему запросу не найдены";
     area.appendChild(emptyBox);
     return;
   }
@@ -1739,30 +1294,15 @@ function renderNigunimSection(area, query) {
       actionsWrap.appendChild(artBtn);
     }
 
-    const bookmarked = isNigunBookmarked(item);
-    const favBtn = document.createElement("button");
-    favBtn.type = "button";
-    favBtn.className = bookmarked ? "bookmark-btn nigun-row-bookmark active" : "bookmark-btn nigun-row-bookmark";
-    favBtn.title = bookmarked ? "Убрать из избранного" : "В избранное";
-    favBtn.setAttribute("aria-label", bookmarked ? `Убрать ${item.title} из избранного` : `Добавить ${item.title} в избранное`);
-    favBtn.setAttribute("aria-pressed", bookmarked ? "true" : "false");
-    favBtn.textContent = bookmarked ? "★" : "☆";
-    favBtn.onclick = (e) => {
-      e.stopPropagation();
-      toggleNigunBookmark(item);
-      renderContent();
-    };
-    actionsWrap.appendChild(favBtn);
-
     const shareBtn = document.createElement("button");
     shareBtn.type = "button";
     shareBtn.className = "nigun-row-share";
     shareBtn.title = "Скопировать прямую ссылку на нигун";
-    shareBtn.setAttribute("aria-label", `Скопировать ссылку на нигун ${item.title}`);
-    shareBtn.textContent = "Скопировать ссылку";
+    shareBtn.setAttribute("aria-label", `Поделиться нигуном ${item.title}`);
+    shareBtn.textContent = "Поделиться";
     shareBtn.onclick = (e) => {
       e.stopPropagation();
-      copyShareUrlToClipboard(item.key, shareBtn, "Скопировать ссылку");
+      copyShareUrlToClipboard(item.key, shareBtn, "Поделиться");
     };
     actionsWrap.appendChild(shareBtn);
 
@@ -1788,10 +1328,6 @@ function buildCardElement(item, isIssue, animIndex) {
 const card = document.createElement("article");
 card.className = isIssue ? "card issue-card" : "card";
 card.style.animationDelay = `${Math.min(animIndex * 55, 450)}ms`;
-const itemKey = `${isIssue ? "issue" : "article"}-${item.id}`;
-const slug = getItemDeepSlug(item, isIssue);
-card.dataset.itemKey = itemKey;
-card.dataset.itemSlug = slug;
 
 const topWrapper = document.createElement("div");
 const cardTop = document.createElement("div");
@@ -1843,53 +1379,27 @@ const actionsRow = document.createElement("div");
 actionsRow.className = "card-footer-actions";
 
 const safeLink = sanitizeUrl(item.link);
+const slug = isIssue ? `issue-${item.id}` : `article-${item.id}`;
 
-if (safeLink || !isIssue) {
+if (safeLink) {
 const primaryRow = document.createElement("div");
 primaryRow.className = "card-primary-row";
 
-if (safeLink) {
-  const readBtn = document.createElement("button");
-  readBtn.type = "button";
-  readBtn.className = "read-btn";
-  readBtn.textContent = isIssue ? "Читать выпуск →" : "Читать материал →";
-  readBtn.onclick = () => openPdfReader(item.title, safeLink, slug);
-  primaryRow.appendChild(readBtn);
+const readBtn = document.createElement("button");
+readBtn.type = "button";
+readBtn.className = "read-btn";
+readBtn.textContent = isIssue ? "Читать выпуск →" : "Читать материал →";
+readBtn.onclick = () => openPdfReader(item.title, safeLink, slug);
 
-  const shareBtn = document.createElement("button");
-  shareBtn.type = "button";
-  shareBtn.className = "card-share-btn";
-  shareBtn.title = "Скопировать прямую ссылку";
-  shareBtn.setAttribute("aria-label", "Скопировать ссылку");
-  shareBtn.textContent = "Скопировать ссылку";
-  shareBtn.onclick = () => copyShareUrlToClipboard(slug, shareBtn, "Скопировать ссылку");
-  primaryRow.appendChild(shareBtn);
-} else {
-  const stubEl = document.createElement("span");
-  stubEl.className = "read-btn";
-  stubEl.style.opacity = "0.5";
-  stubEl.style.cursor = "default";
-  stubEl.textContent = "Файл готовится";
-  primaryRow.appendChild(stubEl);
-}
+const shareBtn = document.createElement("button");
+shareBtn.type = "button";
+shareBtn.className = "card-share-btn";
+shareBtn.title = "Скопировать прямую ссылку";
+shareBtn.setAttribute("aria-label", "Скопировать прямую ссылку");
+shareBtn.textContent = "Поделиться";
+shareBtn.onclick = () => copyShareUrlToClipboard(slug, shareBtn, "Поделиться");
 
-if (!isIssue) {
-  const bookmarked = isArticleBookmarked(item);
-  const favBtn = document.createElement("button");
-  favBtn.type = "button";
-  favBtn.className = bookmarked ? "bookmark-btn card-bookmark-btn active" : "bookmark-btn card-bookmark-btn";
-  favBtn.title = bookmarked ? "Убрать из избранного" : "Добавить в избранное";
-  favBtn.setAttribute("aria-label", bookmarked ? "Убрать из избранного" : "Добавить в избранное");
-  favBtn.setAttribute("aria-pressed", bookmarked ? "true" : "false");
-  favBtn.textContent = bookmarked ? "★" : "☆";
-  favBtn.onclick = () => {
-    toggleArticleBookmark(item);
-    renderRubricSubBar(allArticles);
-    renderContent();
-  };
-  primaryRow.appendChild(favBtn);
-}
-
+primaryRow.append(readBtn, shareBtn);
 actionsRow.appendChild(primaryRow);
 } else {
 const stubEl = document.createElement("span");
@@ -2106,26 +1616,6 @@ function renderDonateSection(area) {
   area.appendChild(layout);
 }
 
-function buildAnonQuestionBanner(compact = false) {
-  const box = document.createElement("section");
-  box.className = compact ? "anon-question-bar compact" : "anon-question-bar";
-  box.setAttribute("aria-label", "Анонимный вопрос или предложение темы");
-  box.innerHTML = `
-    <div class="anon-question-info">
-      <div class="anon-question-eyebrow">
-        <span class="diamond"></span>
-        <span>Обратная связь и идеи</span>
-      </div>
-      <p class="anon-question-text">Есть вопрос к редакции, личная тема или предложение для нового выпуска? Напишите нам анонимно через бота АТО.</p>
-    </div>
-    <a href="${ATO_BOT_URL}" target="_blank" rel="noopener noreferrer" class="anon-question-btn">
-      <span>Анонимный вопрос / предложить тему</span>
-      <span>↗</span>
-    </a>
-  `;
-  return box;
-}
-
 function renderAboutSection(area) {
   area.innerHTML = `
     <div class="about-layout">
@@ -2159,10 +1649,6 @@ function renderAboutSection(area) {
       </div>
     </div>
   `;
-  const layoutEl = area.querySelector(".about-layout");
-  if (layoutEl) {
-    layoutEl.appendChild(buildAnonQuestionBanner(false));
-  }
 }
 
 function renderContent() {
@@ -2223,39 +1709,16 @@ function renderContent() {
   }
 
 const filtered = allArticles.filter(item => {
-    const matchRubric = currentRubric === "ALL"
-      || (currentRubric === "FAVORITES" ? isArticleBookmarked(item) : item.rubric === currentRubric);
+    const matchRubric = currentRubric === "ALL" || item.rubric === currentRubric;
     const matchAuthor = currentAuthor === "ALL" || item.author === currentAuthor;
-    const matchCalendar = !currentCalendarFilter || currentCalendarFilter.keys.has(`article-${item.id}`);
     const matchQuery = !query ||
       item.title.toLowerCase().includes(query) ||
       item.author.toLowerCase().includes(query) ||
       item.desc.toLowerCase().includes(query);
-    return matchRubric && matchAuthor && matchCalendar && matchQuery;
+    return matchRubric && matchAuthor && matchQuery;
   });
 
   area.innerHTML = "";
-
-  if (currentCalendarFilter) {
-    const calBar = document.createElement("section");
-    calBar.className = "calendar-filter-bar";
-    calBar.innerHTML = `
-      <div class="calendar-filter-text">
-        <span class="diamond"></span>
-        <span>Материалы по теме: <strong>${currentCalendarFilter.label}</strong></span>
-      </div>
-    `;
-    const resetCalBtn = document.createElement("button");
-    resetCalBtn.type = "button";
-    resetCalBtn.className = "quote-btn primary";
-    resetCalBtn.textContent = "Все статьи ×";
-    resetCalBtn.onclick = () => {
-      currentCalendarFilter = null;
-      renderContent();
-    };
-    calBar.appendChild(resetCalBtn);
-    area.appendChild(calBar);
-  }
 
   if (currentAuthor !== "ALL") {
     const totalByAuthor = allArticles.filter(a => a.author === currentAuthor).length;
@@ -2300,11 +1763,8 @@ const filtered = allArticles.filter(item => {
   if (filtered.length === 0) {
     const emptyBox = document.createElement("div");
     emptyBox.className = "status-box";
-    emptyBox.textContent = currentRubric === "FAVORITES"
-      ? "В избранном пока нет статей. Нажмите ☆ на карточке любого материала, чтобы сохранить его."
-      : "По вашему запросу материалы не найдены";
+    emptyBox.textContent = "По вашему запросу материалы не найдены";
     area.appendChild(emptyBox);
-    area.appendChild(buildAnonQuestionBanner(true));
     return;
   }
 
@@ -2312,7 +1772,6 @@ const filtered = allArticles.filter(item => {
   grid.className = "grid";
   filtered.forEach((item, idx) => grid.appendChild(buildCardElement(item, false, idx)));
   area.appendChild(grid);
-  area.appendChild(buildAnonQuestionBanner(true));
 }
 async function fetchSheetText(url, cacheKey) {
   const controller = new AbortController();
@@ -2442,7 +1901,6 @@ allQuotes = buildQuotesPool(manualQuotes, allArticles);
     renderFeaturedIssue();
     renderCalendarContextWidget();
     renderDailyQuote();
-    renderResumeNigunBanner();
     setupFilters(allArticles);
     renderContent();
     handleHashNavigation();
@@ -2529,7 +1987,6 @@ document.getElementById("searchInput").addEventListener("input", renderContent);
 
 // ================= ВИКТОРИНА НЕДЕЛЬНОЙ ГЛАВЫ И ТЕСТЫ =================
 const DEFAULT_QUIZ_CATEGORIES = ["Недельные главы", "Сихот Ребе"];
-const QUIZ_BLITZ_CATEGORY = "⚡ Случайный блиц (5)";
 const DEFAULT_QUIZ_LEVELS = ["Лёгкий", "Сложный"];
 
 const quizState = {
@@ -2541,49 +1998,8 @@ const quizState = {
   index: 0,
   score: 0,
   selectedIndex: null,
-  finished: false,
-  blitzQuestions: [],
-  isNewRecord: false
+  finished: false
 };
-
-function generateBlitzQuestions(level) {
-  const byLevel = quizState.items.filter(i => i.level === level);
-  const pool = [...(byLevel.length >= 5 ? byLevel : quizState.items)];
-  for (let i = pool.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [pool[i], pool[j]] = [pool[j], pool[i]];
-  }
-  return pool.slice(0, 5);
-}
-
-function getQuizBestStorageKey() {
-  if (quizState.category === QUIZ_BLITZ_CATEGORY) {
-    return `blitz::${quizState.level}`;
-  }
-  return `${quizState.category}::${quizState.topic || "default"}::${quizState.level}`;
-}
-
-function getQuizBestRecord(key) {
-  const map = readJsonStorage(QUIZ_BEST_STORAGE_KEY, {});
-  const rec = map && typeof map === "object" ? map[key] : null;
-  return rec && typeof rec.bestScore === "number" && typeof rec.total === "number" ? rec : null;
-}
-
-function saveQuizBestRecord(key, score, total) {
-  if (!total || total <= 0) return false;
-  const map = readJsonStorage(QUIZ_BEST_STORAGE_KEY, {});
-  const safeMap = map && typeof map === "object" ? map : {};
-  const prev = safeMap[key];
-  const prevRatio = prev && prev.total > 0 ? prev.bestScore / prev.total : -1;
-  const newRatio = score / total;
-  const isBetter = !prev || newRatio > prevRatio || (newRatio === prevRatio && score > prev.bestScore);
-  if (isBetter) {
-    safeMap[key] = { bestScore: score, total, updatedAt: Date.now() };
-    writeJsonStorage(QUIZ_BEST_STORAGE_KEY, safeMap);
-    return true;
-  }
-  return false;
-}
 
 function parseCorrectOptionIndex(val) {
   const clean = String(val || "").trim().toUpperCase();
@@ -2623,14 +2039,10 @@ function getQuizCategories() {
   fromData.forEach(c => {
     if (!merged.includes(c)) merged.push(c);
   });
-  if (quizState.items.length > 0 && !merged.includes(QUIZ_BLITZ_CATEGORY)) {
-    merged.push(QUIZ_BLITZ_CATEGORY);
-  }
   return merged;
 }
 
 function getQuizTopics(category) {
-  if (category === QUIZ_BLITZ_CATEGORY) return [];
   return [...new Set(
     quizState.items
       .filter(i => i.category === category)
@@ -2640,13 +2052,6 @@ function getQuizTopics(category) {
 }
 
 function ensureValidQuizSelection() {
-  if (quizState.category === QUIZ_BLITZ_CATEGORY) {
-    quizState.topic = "";
-    if (quizState.blitzQuestions.length === 0 && quizState.items.length > 0) {
-      quizState.blitzQuestions = generateBlitzQuestions(quizState.level);
-    }
-    return;
-  }
   const topics = getQuizTopics(quizState.category);
   if (topics.length === 0) {
     quizState.topic = "";
@@ -2703,15 +2108,11 @@ async function loadParshaQuiz() {
   }
 }
 
-function resetQuizProgress(regenerateBlitz = false) {
+function resetQuizProgress() {
   quizState.index = 0;
   quizState.score = 0;
   quizState.selectedIndex = null;
   quizState.finished = false;
-  quizState.isNewRecord = false;
-  if (quizState.category === QUIZ_BLITZ_CATEGORY && (regenerateBlitz || quizState.blitzQuestions.length === 0)) {
-    quizState.blitzQuestions = generateBlitzQuestions(quizState.level);
-  }
 }
 
 function getQuizVerdict(score, total) {
@@ -2759,19 +2160,10 @@ function renderQuizzesSection(area) {
   headingRow.className = "quiz-heading-row";
   const heading = document.createElement("h2");
   heading.className = "quiz-heading";
-  heading.textContent = quizState.category === QUIZ_BLITZ_CATEGORY
-    ? "Случайный блиц: 5 вопросов"
-    : (quizState.topic ? `${quizState.category}: ${quizState.topic}` : quizState.category);
+  heading.textContent = quizState.topic
+    ? `${quizState.category}: ${quizState.topic}`
+    : quizState.category;
   headingRow.appendChild(heading);
-
-  const bestKey = getQuizBestStorageKey();
-  const bestRecord = getQuizBestRecord(bestKey);
-  if (bestRecord) {
-    const bestPill = document.createElement("span");
-    bestPill.className = "quiz-best-pill";
-    bestPill.textContent = `🏆 Лучший результат: ${bestRecord.bestScore}/${bestRecord.total}`;
-    headingRow.appendChild(bestPill);
-  }
 
   titleGroup.append(eyebrow, headingRow);
 
@@ -2789,7 +2181,7 @@ function renderQuizzesSection(area) {
     btn.setAttribute("aria-selected", quizState.level === lvl ? "true" : "false");
     btn.onclick = () => {
       quizState.level = lvl;
-      resetQuizProgress(true);
+      resetQuizProgress();
       renderQuizzesSection(area);
     };
     toggle.appendChild(btn);
@@ -2816,7 +2208,7 @@ function renderQuizzesSection(area) {
     btn.onclick = () => {
       quizState.category = cat;
       ensureValidQuizSelection();
-      resetQuizProgress(true);
+      resetQuizProgress();
       renderQuizzesSection(area);
     };
     catRow.appendChild(btn);
@@ -2849,18 +2241,16 @@ function renderQuizzesSection(area) {
 
   card.appendChild(controlsBar);
 
-  const questions = quizState.category === QUIZ_BLITZ_CATEGORY
-    ? quizState.blitzQuestions
-    : quizState.items.filter(i =>
-        i.category === quizState.category &&
-        (!quizState.topic || i.topic === quizState.topic) &&
-        i.level === quizState.level
-      );
+  const questions = quizState.items.filter(i =>
+    i.category === quizState.category &&
+    (!quizState.topic || i.topic === quizState.topic) &&
+    i.level === quizState.level
+  );
 
   if (questions.length === 0) {
     const empty = document.createElement("div");
     empty.className = "quiz-empty-state";
-    empty.textContent = `В разделе «${quizState.category}» (${quizState.level}) пока нет вопросов. Новые тесты появятся здесь позже.`;
+    empty.textContent = `В разделе «${quizState.category}» (${quizState.level}) пока нет вопросов. Новые тесты можно добавить на лист Quizzes в таблице АТО.`;
     card.appendChild(empty);
     shell.appendChild(card);
     area.innerHTML = "";
@@ -2888,16 +2278,6 @@ function renderQuizzesSection(area) {
     const verdict = document.createElement("p");
     verdict.className = "quiz-score-verdict";
     verdict.textContent = getQuizVerdict(quizState.score, questions.length);
-
-    const updatedBest = getQuizBestRecord(bestKey);
-    if (updatedBest) {
-      const bestLine = document.createElement("div");
-      bestLine.className = "quiz-result-best";
-      bestLine.textContent = quizState.isNewRecord
-        ? `🎉 Новый личный рекорд! Лучший результат: ${updatedBest.bestScore}/${updatedBest.total}`
-        : `🏆 Лучший результат: ${updatedBest.bestScore}/${updatedBest.total}`;
-      verdict.appendChild(bestLine);
-    }
 
     banner.append(scoreMain, verdict);
     resultBox.appendChild(banner);
@@ -2936,9 +2316,9 @@ function renderQuizzesSection(area) {
     const retryBtn = document.createElement("button");
     retryBtn.type = "button";
     retryBtn.className = "quote-btn";
-    retryBtn.textContent = quizState.category === QUIZ_BLITZ_CATEGORY ? "Новый блиц ↻" : "Пройти снова";
+    retryBtn.textContent = "Пройти снова";
     retryBtn.onclick = () => {
-      resetQuizProgress(true);
+      resetQuizProgress();
       renderQuizzesSection(area);
     };
 
@@ -2949,7 +2329,7 @@ function renderQuizzesSection(area) {
     otherBtn.textContent = `Уровень «${otherLevel}» →`;
     otherBtn.onclick = () => {
       quizState.level = otherLevel;
-      resetQuizProgress(true);
+      resetQuizProgress();
       renderQuizzesSection(area);
     };
 
@@ -2969,9 +2349,7 @@ function renderQuizzesSection(area) {
   const metaBar = document.createElement("div");
   metaBar.className = "quiz-meta-bar";
   const qCounter = document.createElement("span");
-  qCounter.textContent = quizState.category === QUIZ_BLITZ_CATEGORY && currentQ.topic
-    ? `Вопрос ${quizState.index + 1} из ${questions.length} • ${currentQ.topic}`
-    : `Вопрос ${quizState.index + 1} из ${questions.length}`;
+  qCounter.textContent = `Вопрос ${quizState.index + 1} из ${questions.length}`;
   const scoreCounter = document.createElement("span");
   scoreCounter.textContent = `Верно: ${quizState.score}`;
   metaBar.append(qCounter, scoreCounter);
@@ -3073,7 +2451,6 @@ function renderQuizzesSection(area) {
     nextBtn.onclick = () => {
       if (isLast) {
         quizState.finished = true;
-        quizState.isNewRecord = saveQuizBestRecord(bestKey, quizState.score, questions.length);
       } else {
         quizState.index += 1;
         quizState.selectedIndex = null;
@@ -3093,1045 +2470,6 @@ function renderQuizzesSection(area) {
 init();
 loadMoscowZmanim();
 loadParshaQuiz();
-
-// ================= ВХОД ЧЕРЕЗ TELEGRAM, СТРИК, ПРОФИЛЬ И НАСТРОЙКИ =================
-const AUTH_TOKEN_STORAGE_KEY = "ato_auth_token_v1";
-const AUTH_PROFILE_STORAGE_KEY = "ato_auth_profile_v1";
-const USER_SETTINGS_STORAGE_KEY = "ato_settings_v1";
-const PROFILE_ROLES = ["Ученик ешивы", "Выпускник", "Семья / друг АТО", "Гость"];
-const PROFILE_INTERESTS = ["хасидус", "история", "нигуним", "тесты", "новости"];
-const FONT_SCALE_OPTIONS = [
-  { id: "normal", label: "Обычный", scale: "1" },
-  { id: "large", label: "Крупный", scale: "1.12" },
-  { id: "xlarge", label: "Очень крупный", scale: "1.24" },
-];
-
-const authState = {
-  token: "",
-  profile: null,
-  needsProfile: false,
-  activeTab: "profile", // "profile" | "settings"
-  editOpen: false,
-  error: "",
-  saving: false,
-  authenticating: false,
-  deleting: false,
-  confirmDelete: false,
-};
-
-function getUserSettings() {
-  const saved = readJsonStorage(USER_SETTINGS_STORAGE_KEY, null);
-  const fontSize = FONT_SCALE_OPTIONS.some(o => o.id === saved?.font_size) ? saved.font_size : "normal";
-  return {
-    show_in_leaderboard: saved && typeof saved.show_in_leaderboard === "boolean" ? saved.show_in_leaderboard : true,
-    show_streak_in_header: saved && typeof saved.show_streak_in_header === "boolean" ? saved.show_streak_in_header : true,
-    font_size: fontSize,
-  };
-}
-
-function saveUserSettings(patch) {
-  const next = { ...getUserSettings(), ...patch };
-  writeJsonStorage(USER_SETTINGS_STORAGE_KEY, next);
-  applyUserSettings(next);
-  return next;
-}
-
-function applyUserSettings(settingsObj) {
-  const s = settingsObj || getUserSettings();
-  const opt = FONT_SCALE_OPTIONS.find(o => o.id === s.font_size) || FONT_SCALE_OPTIONS[0];
-  document.documentElement.style.setProperty("--article-font-scale", opt.scale);
-  document.documentElement.setAttribute("data-font-size", opt.id);
-}
-
-function getAuthApiUrl() {
-  const override = (typeof window !== "undefined" && window.ATO_AUTH_API_URL)
-    ? String(window.ATO_AUTH_API_URL).trim().replace(/\/+$/, "")
-    : "";
-  return override || AUTH_API_URL;
-}
-
-function isAuthApiConfigured() {
-  const url = getAuthApiUrl();
-  return Boolean(url && !url.includes("YOUR-SUBDOMAIN"));
-}
-
-function loadStoredAuth() {
-  try {
-    authState.token = (localStorage.getItem(AUTH_TOKEN_STORAGE_KEY) || "").trim();
-  } catch (_) {
-    authState.token = "";
-  }
-  const savedProfile = readJsonStorage(AUTH_PROFILE_STORAGE_KEY, null);
-  authState.profile = savedProfile && typeof savedProfile === "object" ? savedProfile : null;
-  if (authState.profile) {
-    authState.needsProfile = !authState.profile.display_name || !authState.profile.role_status || !authState.profile.consent_given;
-  }
-}
-
-function saveStoredAuth(token, profile, needsProfile) {
-  authState.token = token || "";
-  authState.profile = profile || null;
-  authState.needsProfile = Boolean(needsProfile);
-  try {
-    if (authState.token) {
-      localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, authState.token);
-    } else {
-      localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
-    }
-  } catch (_) {}
-  if (authState.profile) {
-    writeJsonStorage(AUTH_PROFILE_STORAGE_KEY, authState.profile);
-    if (typeof authState.profile.show_in_leaderboard === "boolean") {
-      saveUserSettings({ show_in_leaderboard: authState.profile.show_in_leaderboard });
-    }
-  } else {
-    try { localStorage.removeItem(AUTH_PROFILE_STORAGE_KEY); } catch (_) {}
-  }
-}
-
-function clearStoredAuth() {
-  authState.token = "";
-  authState.profile = null;
-  authState.needsProfile = false;
-  authState.activeTab = "profile";
-  authState.editOpen = false;
-  authState.error = "";
-  authState.deleting = false;
-  authState.confirmDelete = false;
-  try {
-    localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
-    localStorage.removeItem(AUTH_PROFILE_STORAGE_KEY);
-  } catch (_) {}
-}
-
-function pluralizeDays(n) {
-  const num = Math.abs(Number(n) || 0);
-  const mod10 = num % 10;
-  const mod100 = num % 100;
-  if (mod10 === 1 && mod100 !== 11) return "день";
-  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return "дня";
-  return "дней";
-}
-
-function formatVisitDateLabel(ymd) {
-  const clean = String(ymd || "").trim();
-  const m = clean.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  return m ? `${m[3]}.${m[2]}.${m[1]}` : (clean || "—");
-}
-
-function getDisplayUserName(profile) {
-  if (!profile) return "Читатель";
-  return profile.display_name || profile.first_name || (profile.username ? `@${profile.username}` : "Читатель");
-}
-
-function mapAuthErrorMessage(code, fallback) {
-  const map = {
-    invalid_signature: "Не удалось проверить подпись Telegram. Попробуйте нажать «Войти через Telegram» ещё раз.",
-    auth_expired: "Данные входа Telegram устарели (старше 24 часов). Пожалуйста, войдите через виджет заново.",
-    backend_unavailable: "Сервер синхронизации сейчас недоступен — профиль временно не загружается, но сайт продолжает работать в режиме чтения.",
-    server_not_configured: "Сервер авторизации настраивается. Сайт продолжает работать в обычном режиме чтения.",
-    origin_not_allowed: "Запрос с этого адреса не разрешён настройками безопасности сервера (CORS).",
-    unauthorized: "Сессия входа истекла. Войдите через Telegram снова.",
-  };
-  return map[code] || fallback;
-}
-
-function renderAuthHeader() {
-  const slot = document.getElementById("authHeaderSlot");
-  if (!slot) return;
-  slot.innerHTML = "";
-
-  const btn = document.createElement("button");
-  btn.type = "button";
-  btn.id = "authHeaderBtn";
-
-  if (authState.token && authState.profile) {
-    const settings = getUserSettings();
-    const streak = Math.max(1, Number(authState.profile.streak_days || 1));
-    const displayName = getDisplayUserName(authState.profile);
-    btn.className = "auth-user-chip";
-    btn.title = "Открыть профиль и настройки";
-    btn.setAttribute("aria-label", `Открыть профиль и настройки: ${displayName}, серия ${streak} дн.`);
-
-    if (settings.show_streak_in_header) {
-      const streakSpan = document.createElement("span");
-      streakSpan.className = "auth-streak-badge";
-      streakSpan.textContent = `🔥 ${streak} дн.`;
-
-      const sepSpan = document.createElement("span");
-      sepSpan.className = "auth-chip-sep";
-      sepSpan.setAttribute("aria-hidden", "true");
-      sepSpan.textContent = "|";
-
-      btn.append(streakSpan, sepSpan);
-    }
-
-    const nameSpan = document.createElement("span");
-    nameSpan.className = "auth-chip-name";
-    nameSpan.textContent = displayName;
-
-    const gearSpan = document.createElement("span");
-    gearSpan.className = "auth-chip-gear";
-    gearSpan.setAttribute("aria-hidden", "true");
-    gearSpan.textContent = "⚙";
-
-    btn.append(nameSpan, gearSpan);
-  } else {
-    btn.className = "auth-login-chip";
-    btn.textContent = "Войти";
-    btn.title = "Войти через Telegram";
-    btn.setAttribute("aria-label", "Войти через Telegram");
-  }
-
-  btn.onclick = () => openAuthModal();
-  slot.appendChild(btn);
-}
-
-function mountTelegramLoginWidget(container) {
-  if (!container) return;
-  container.innerHTML = "";
-  const script = document.createElement("script");
-  script.async = true;
-  script.src = "https://telegram.org/js/telegram-widget.js?22";
-  script.setAttribute("data-telegram-login", TG_LOGIN_BOT_USERNAME);
-  script.setAttribute("data-size", "large");
-  script.setAttribute("data-radius", "10");
-  script.setAttribute("data-onauth", "onTelegramAuth(user)");
-  script.setAttribute("data-request-access", "write");
-  script.onerror = () => {
-    const fallback = document.createElement("p");
-    fallback.className = "auth-widget-note";
-    fallback.textContent = "Виджет Telegram не загрузился (проверьте интернет или откройте сайт по HTTPS на домене проекта).";
-    container.appendChild(fallback);
-  };
-  container.appendChild(script);
-}
-
-function renderLoginModalView(bodyEl, titleEl) {
-  titleEl.textContent = "Вход через Telegram";
-
-  const lead = document.createElement("p");
-  lead.className = "auth-lead";
-  lead.textContent = "Войдите в один клик через официальный виджет Telegram — без паролей и отдельных регистраций. Вход сохраняет вашу серию дней подряд, профиль читателя АТО и настройки.";
-  bodyEl.appendChild(lead);
-
-  const benefits = document.createElement("ul");
-  benefits.className = "auth-benefits";
-  [
-    "🔥 Счётчик дней подряд и личный рекорд посещений",
-    "👤 Короткий профиль и персональные настройки чтения",
-    "🏆 Участие в рейтинге читателей АТО (по желанию)",
-  ].forEach((txt) => {
-    const li = document.createElement("li");
-    li.textContent = txt;
-    benefits.appendChild(li);
-  });
-  bodyEl.appendChild(benefits);
-
-  if (authState.error) {
-    const errBox = document.createElement("div");
-    errBox.className = "auth-error-box";
-    errBox.textContent = authState.error;
-    bodyEl.appendChild(errBox);
-  }
-
-  if (authState.authenticating) {
-    const loadingBox = document.createElement("div");
-    loadingBox.className = "auth-loading-box";
-    loadingBox.setAttribute("role", "status");
-    const spinner = document.createElement("span");
-    spinner.className = "auth-spinner";
-    spinner.setAttribute("aria-hidden", "true");
-    const txt = document.createElement("span");
-    txt.textContent = "Проверяем вход через Telegram…";
-    loadingBox.append(spinner, txt);
-    bodyEl.appendChild(loadingBox);
-  } else {
-    const widgetBox = document.createElement("div");
-    widgetBox.className = "tg-widget-wrap";
-    widgetBox.id = "tgLoginWidgetSlot";
-    bodyEl.appendChild(widgetBox);
-    mountTelegramLoginWidget(widgetBox);
-  }
-
-  if (!isAuthApiConfigured()) {
-    const cfgHint = document.createElement("p");
-    cfgHint.className = "auth-api-hint";
-    cfgHint.textContent = "Примечание: адрес API (ATO_AUTH_API_URL) ещё не задан для этого окружения.";
-    bodyEl.appendChild(cfgHint);
-  }
-
-  const honestNote = document.createElement("p");
-  honestNote.className = "auth-honest-note";
-  honestNote.textContent = "Все статьи, выпуски, нигуним и тесты можно читать и проходить свободно без входа.";
-  bodyEl.appendChild(honestNote);
-}
-
-function renderProfileTabView(bodyEl, p, isComplete) {
-  const userBanner = document.createElement("div");
-  userBanner.className = "auth-user-banner";
-  const userMain = document.createElement("div");
-  userMain.className = "auth-user-main";
-  const userTitle = document.createElement("div");
-  userTitle.className = "auth-user-title";
-  userTitle.textContent = getDisplayUserName(p);
-  userMain.appendChild(userTitle);
-  if (p.username) {
-    const handle = document.createElement("div");
-    handle.className = "auth-user-handle";
-    handle.textContent = `@${String(p.username).replace(/^@/, "")}`;
-    userMain.appendChild(handle);
-  }
-  const statusPill = document.createElement("span");
-  statusPill.className = isComplete ? "auth-status-pill ok" : "auth-status-pill pending";
-  statusPill.textContent = isComplete ? "Анкета заполнена ✓" : "Заполните анкету";
-  userBanner.append(userMain, statusPill);
-  bodyEl.appendChild(userBanner);
-
-  const statsGrid = document.createElement("div");
-  statsGrid.className = "auth-stats-grid";
-  const streak = Math.max(1, Number(p.streak_days || 1));
-  const best = Math.max(streak, Number(p.best_streak || 1));
-  const visits = Math.max(1, Number(p.total_visits || 1));
-
-  [
-    { label: "Текущий стрик (МСК)", value: `🔥 ${streak} ${pluralizeDays(streak)} подряд` },
-    { label: "Лучший стрик", value: `🏆 ${best} ${pluralizeDays(best)}` },
-    { label: "Всего визитов", value: String(visits) },
-    { label: "Последний визит", value: formatVisitDateLabel(p.last_visit_date) },
-  ].forEach((stat) => {
-    const tile = document.createElement("div");
-    tile.className = "auth-stat-tile";
-    const lbl = document.createElement("div");
-    lbl.className = "auth-stat-label";
-    lbl.textContent = stat.label;
-    const val = document.createElement("div");
-    val.className = "auth-stat-value";
-    val.textContent = stat.value;
-    tile.append(lbl, val);
-    statsGrid.appendChild(tile);
-  });
-  bodyEl.appendChild(statsGrid);
-
-  const shouldShowForm = !isComplete || authState.editOpen;
-
-  if (!shouldShowForm) {
-    const summary = document.createElement("div");
-    summary.className = "auth-profile-summary";
-
-    const addLine = (lbl, val) => {
-      const row = document.createElement("div");
-      row.className = "auth-summary-row";
-      const k = document.createElement("span");
-      k.className = "auth-summary-key";
-      k.textContent = lbl;
-      const v = document.createElement("span");
-      v.className = "auth-summary-val";
-      v.textContent = val || "—";
-      row.append(k, v);
-      summary.appendChild(row);
-    };
-
-    addLine("Имя / ник:", p.display_name || p.first_name);
-    if (p.username) addLine("Telegram:", `@${String(p.username).replace(/^@/, "")}`);
-    addLine("Статус:", p.role_status);
-    addLine("Ешива / город:", p.yeshiva_or_city);
-    addLine("Интересы:", Array.isArray(p.interests) && p.interests.length ? p.interests.join(", ") : "—");
-    bodyEl.appendChild(summary);
-
-    const actions = document.createElement("div");
-    actions.className = "auth-actions-row";
-
-    const editBtn = document.createElement("button");
-    editBtn.type = "button";
-    editBtn.className = "quote-btn primary";
-    editBtn.textContent = "Редактировать анкету";
-    editBtn.onclick = () => {
-      authState.editOpen = true;
-      authState.error = "";
-      renderAuthModalContent();
-    };
-
-    const goSettingsBtn = document.createElement("button");
-    goSettingsBtn.type = "button";
-    goSettingsBtn.className = "quote-btn";
-    goSettingsBtn.textContent = "⚙ Настройки";
-    goSettingsBtn.onclick = () => {
-      authState.activeTab = "settings";
-      authState.error = "";
-      renderAuthModalContent();
-    };
-
-    const logoutBtn = document.createElement("button");
-    logoutBtn.type = "button";
-    logoutBtn.className = "quote-btn auth-logout-btn";
-    logoutBtn.textContent = "Выйти";
-    logoutBtn.onclick = () => {
-      clearStoredAuth();
-      renderAuthHeader();
-      renderAuthModalContent();
-      showAtoToast("Вы вышли из профиля");
-    };
-
-    actions.append(editBtn, goSettingsBtn, logoutBtn);
-    bodyEl.appendChild(actions);
-    return;
-  }
-
-  const form = document.createElement("form");
-  form.className = "auth-profile-form";
-
-  const formTitle = document.createElement("div");
-  formTitle.className = "auth-form-heading";
-  formTitle.textContent = isComplete ? "Редактирование анкеты" : "Заполните короткую анкету (1 минута)";
-  form.appendChild(formTitle);
-
-  const nameGroup = document.createElement("label");
-  nameGroup.className = "auth-field";
-  const nameLbl = document.createElement("span");
-  nameLbl.className = "auth-field-label";
-  nameLbl.textContent = "Имя или ник *";
-  const nameInput = document.createElement("input");
-  nameInput.type = "text";
-  nameInput.required = true;
-  nameInput.maxLength = 60;
-  nameInput.className = "auth-input";
-  nameInput.placeholder = "Например: Менахем М.";
-  nameInput.value = p.display_name || p.first_name || "";
-  nameGroup.append(nameLbl, nameInput);
-  form.appendChild(nameGroup);
-
-  const roleGroup = document.createElement("label");
-  roleGroup.className = "auth-field";
-  const roleLbl = document.createElement("span");
-  roleLbl.className = "auth-field-label";
-  roleLbl.textContent = "Статус *";
-  const roleSelect = document.createElement("select");
-  roleSelect.required = true;
-  roleSelect.className = "auth-input";
-  const emptyOpt = document.createElement("option");
-  emptyOpt.value = "";
-  emptyOpt.textContent = "Выберите статус...";
-  roleSelect.appendChild(emptyOpt);
-  PROFILE_ROLES.forEach((r) => {
-    const opt = document.createElement("option");
-    opt.value = r;
-    opt.textContent = r;
-    if (p.role_status === r) opt.selected = true;
-    roleSelect.appendChild(opt);
-  });
-  roleGroup.append(roleLbl, roleSelect);
-  form.appendChild(roleGroup);
-
-  const placeGroup = document.createElement("label");
-  placeGroup.className = "auth-field";
-  const placeLbl = document.createElement("span");
-  placeLbl.className = "auth-field-label";
-  placeLbl.textContent = "Ешива или город";
-  const placeInput = document.createElement("input");
-  placeInput.type = "text";
-  placeInput.maxLength = 80;
-  placeInput.className = "auth-input";
-  placeInput.placeholder = "Например: Томхей Тмимим Москва";
-  placeInput.value = p.yeshiva_or_city || "";
-  placeGroup.append(placeLbl, placeInput);
-  form.appendChild(placeGroup);
-
-  const intGroup = document.createElement("div");
-  intGroup.className = "auth-field";
-  const intLbl = document.createElement("span");
-  intLbl.className = "auth-field-label";
-  intLbl.textContent = "Интересы";
-  const intGrid = document.createElement("div");
-  intGrid.className = "auth-interests-grid";
-  const existingInterests = new Set(Array.isArray(p.interests) ? p.interests.map(x => String(x).toLowerCase()) : []);
-
-  PROFILE_INTERESTS.forEach((tag) => {
-    const chip = document.createElement("label");
-    chip.className = "auth-interest-chip";
-    const cb = document.createElement("input");
-    cb.type = "checkbox";
-    cb.value = tag;
-    cb.checked = existingInterests.has(tag);
-    const txt = document.createElement("span");
-    txt.textContent = tag;
-    chip.append(cb, txt);
-    intGrid.appendChild(chip);
-  });
-  intGroup.append(intLbl, intGrid);
-  form.appendChild(intGroup);
-
-  const consentLabel = document.createElement("label");
-  consentLabel.className = "auth-consent-row";
-  const consentCb = document.createElement("input");
-  consentCb.type = "checkbox";
-  consentCb.required = true;
-  consentCb.checked = Boolean(p.consent_given);
-  const consentText = document.createElement("span");
-  consentText.textContent = "Согласен на сохранение данных профиля для статистики читателей сообщества АТО";
-  consentLabel.append(consentCb, consentText);
-  form.appendChild(consentLabel);
-
-  const formActions = document.createElement("div");
-  formActions.className = "auth-actions-row";
-
-  const saveBtn = document.createElement("button");
-  saveBtn.type = "submit";
-  saveBtn.className = "quote-btn primary";
-  saveBtn.disabled = authState.saving;
-  saveBtn.textContent = authState.saving ? "Сохранение..." : "Сохранить анкету";
-
-  const logoutBtn = document.createElement("button");
-  logoutBtn.type = "button";
-  logoutBtn.className = "quote-btn auth-logout-btn";
-  logoutBtn.textContent = "Выйти";
-  logoutBtn.onclick = () => {
-    clearStoredAuth();
-    renderAuthHeader();
-    renderAuthModalContent();
-    showAtoToast("Вы вышли из профиля");
-  };
-
-  formActions.append(saveBtn);
-  if (isComplete) {
-    const cancelBtn = document.createElement("button");
-    cancelBtn.type = "button";
-    cancelBtn.className = "quote-btn";
-    cancelBtn.textContent = "Отмена";
-    cancelBtn.onclick = () => {
-      authState.editOpen = false;
-      authState.error = "";
-      renderAuthModalContent();
-    };
-    formActions.appendChild(cancelBtn);
-  }
-  formActions.appendChild(logoutBtn);
-  form.appendChild(formActions);
-
-  form.onsubmit = async (e) => {
-    e.preventDefault();
-    if (!isAuthApiConfigured()) {
-      authState.error = mapAuthErrorMessage("server_not_configured", "Сервер профиля не настроен.");
-      renderAuthModalContent();
-      return;
-    }
-
-    const displayName = nameInput.value.trim();
-    const roleStatus = roleSelect.value.trim();
-    const yeshivaOrCity = placeInput.value.trim();
-    const interests = [...intGrid.querySelectorAll('input[type="checkbox"]:checked')].map(el => el.value);
-    const consentGiven = consentCb.checked;
-
-    if (!displayName || !roleStatus || !consentGiven) {
-      authState.error = "Укажите имя, статус и подтвердите согласие на сохранение профиля.";
-      renderAuthModalContent();
-      return;
-    }
-
-    authState.saving = true;
-    authState.error = "";
-    renderAuthModalContent();
-
-    try {
-      const settings = getUserSettings();
-      const resp = await fetch(`${getAuthApiUrl()}/api/profile`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Authorization": `Bearer ${authState.token}`,
-        },
-        body: JSON.stringify({
-          display_name: displayName,
-          role_status: roleStatus,
-          yeshiva_or_city: yeshivaOrCity,
-          interests,
-          consent_given: consentGiven,
-          show_in_leaderboard: settings.show_in_leaderboard,
-        }),
-      });
-      const data = await resp.json().catch(() => null);
-      if (resp.status === 401) {
-        clearStoredAuth();
-        renderAuthHeader();
-        authState.error = mapAuthErrorMessage("unauthorized", "Сессия истекла.");
-        return;
-      }
-      if (!resp.ok || !data || !data.ok) {
-        authState.error = mapAuthErrorMessage(data?.error, "Не удалось сохранить анкету. Попробуйте чуть позже.");
-        return;
-      }
-      saveStoredAuth(authState.token, data.profile, data.needs_profile);
-      authState.editOpen = false;
-      renderAuthHeader();
-      showAtoToast("Профиль сохранён ✓");
-    } catch (_) {
-      authState.error = mapAuthErrorMessage("backend_unavailable", "Сервис профиля временно недоступен.");
-    } finally {
-      authState.saving = false;
-      renderAuthModalContent();
-    }
-  };
-
-  bodyEl.appendChild(form);
-}
-
-function createSettingsToggleRow(titleText, descText, checked, onToggle) {
-  const row = document.createElement("label");
-  row.className = "settings-toggle-row";
-
-  const info = document.createElement("div");
-  info.className = "settings-row-info";
-  const title = document.createElement("div");
-  title.className = "settings-row-title";
-  title.textContent = titleText;
-  const desc = document.createElement("div");
-  desc.className = "settings-row-desc";
-  desc.textContent = descText;
-  info.append(title, desc);
-
-  const switchWrap = document.createElement("span");
-  switchWrap.className = "ato-switch";
-  const input = document.createElement("input");
-  input.type = "checkbox";
-  input.checked = Boolean(checked);
-  input.onchange = () => onToggle(input.checked, input);
-  const slider = document.createElement("span");
-  slider.className = "ato-switch-slider";
-  switchWrap.append(input, slider);
-
-  row.append(info, switchWrap);
-  return row;
-}
-
-function renderSettingsTabView(bodyEl, p) {
-  const settings = getUserSettings();
-  const leaderboardVal = typeof p?.show_in_leaderboard === "boolean"
-    ? p.show_in_leaderboard
-    : settings.show_in_leaderboard;
-
-  const list = document.createElement("div");
-  list.className = "settings-list";
-
-  // 1. Рейтинг читателей АТО (сервер + localStorage)
-  list.appendChild(
-    createSettingsToggleRow(
-      "Участие в рейтинге читателей АТО",
-      "Показывать ваш стрик и имя в будущем общем рейтинге сообщества",
-      leaderboardVal,
-      async (nextVal, inputEl) => {
-        saveUserSettings({ show_in_leaderboard: nextVal });
-        if (authState.profile) {
-          authState.profile = { ...authState.profile, show_in_leaderboard: nextVal };
-          writeJsonStorage(AUTH_PROFILE_STORAGE_KEY, authState.profile);
-        }
-        if (!isAuthApiConfigured() || !authState.token) return;
-        inputEl.disabled = true;
-        try {
-          const resp = await fetch(`${getAuthApiUrl()}/api/profile`, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              "Authorization": `Bearer ${authState.token}`,
-            },
-            body: JSON.stringify({
-              settings_only: true,
-              show_in_leaderboard: nextVal,
-            }),
-          });
-          const data = await resp.json().catch(() => null);
-          if (resp.status === 401) {
-            clearStoredAuth();
-            renderAuthHeader();
-            authState.error = mapAuthErrorMessage("unauthorized", "Сессия истекла.");
-            renderAuthModalContent();
-            return;
-          }
-          if (!resp.ok || !data || !data.ok) {
-            throw new Error(data?.error || "save_failed");
-          }
-          saveStoredAuth(authState.token, data.profile, data.needs_profile);
-          showAtoToast(nextVal ? "Участие в рейтинге включено ✓" : "Участие в рейтинге скрыто ✓");
-        } catch (_) {
-          saveUserSettings({ show_in_leaderboard: !nextVal });
-          if (authState.profile) {
-            authState.profile = { ...authState.profile, show_in_leaderboard: !nextVal };
-            writeJsonStorage(AUTH_PROFILE_STORAGE_KEY, authState.profile);
-          }
-          inputEl.checked = !nextVal;
-          authState.error = mapAuthErrorMessage("backend_unavailable", "Не удалось синхронизировать настройку.");
-          renderAuthModalContent();
-        } finally {
-          inputEl.disabled = false;
-        }
-      }
-    )
-  );
-
-  // 2. Счётчик стрика в шапке (локально в localStorage)
-  list.appendChild(
-    createSettingsToggleRow(
-      "Показывать счётчик стрика в шапке сайта",
-      "Отображать 🔥 дни подряд рядом с вашим именем в верхней панели",
-      settings.show_streak_in_header,
-      (nextVal) => {
-        saveUserSettings({ show_streak_in_header: nextVal });
-        renderAuthHeader();
-        showAtoToast(nextVal ? "Стрик в шапке включён" : "Стрик в шапке скрыт");
-      }
-    )
-  );
-
-  // 3. Размер шрифта для чтения статей (локально в localStorage)
-  const fontCard = document.createElement("div");
-  fontCard.className = "settings-block-card";
-  const fontTitle = document.createElement("div");
-  fontTitle.className = "settings-row-title";
-  fontTitle.textContent = "Размер шрифта для чтения статей";
-  const fontDesc = document.createElement("div");
-  fontDesc.className = "settings-row-desc";
-  fontDesc.textContent = "Применяется к карточкам статей, цитатам и описаниям на сайте";
-  const fontGroup = document.createElement("div");
-  fontGroup.className = "settings-segmented";
-  fontGroup.setAttribute("role", "group");
-  fontGroup.setAttribute("aria-label", "Размер шрифта для чтения статей");
-
-  FONT_SCALE_OPTIONS.forEach((opt) => {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = settings.font_size === opt.id ? "settings-seg-btn active" : "settings-seg-btn";
-    btn.textContent = opt.label;
-    btn.onclick = () => {
-      saveUserSettings({ font_size: opt.id });
-      renderAuthModalContent();
-      showAtoToast(`Шрифт: ${opt.label}`);
-    };
-    fontGroup.appendChild(btn);
-  });
-  fontCard.append(fontTitle, fontDesc, fontGroup);
-  list.appendChild(fontCard);
-
-  // 4. Напоминания о новых выпусках (Telegram-бот)
-  const notifyCard = document.createElement("div");
-  notifyCard.className = "settings-block-card settings-action-card";
-  const notifyInfo = document.createElement("div");
-  notifyInfo.className = "settings-row-info";
-  const notifyTitle = document.createElement("div");
-  notifyTitle.className = "settings-row-title";
-  notifyTitle.textContent = "Напоминания о новых выпусках";
-  const notifyDesc = document.createElement("div");
-  notifyDesc.className = "settings-row-desc";
-  notifyDesc.textContent = "Подписка управляется в Telegram-боте @TG_TOKEN_ATObot (кнопка «🔔 Новый выпуск», тихое сообщение 1 раз в месяц при выходе номера).";
-  notifyInfo.append(notifyTitle, notifyDesc);
-
-  const notifyLink = document.createElement("a");
-  notifyLink.href = ATO_BOT_URL;
-  notifyLink.target = "_blank";
-  notifyLink.rel = "noopener noreferrer";
-  notifyLink.className = "quote-btn";
-  notifyLink.textContent = "Открыть @TG_TOKEN_ATObot ↗";
-  notifyCard.append(notifyInfo, notifyLink);
-  list.appendChild(notifyCard);
-
-  // 5. Закладки
-  const savedBookmarks = getBookmarksState();
-  const savedArticlesCount = allArticles.length > 0
-    ? allArticles.filter(isArticleBookmarked).length
-    : savedBookmarks.articles.length;
-  const savedNigunCount = allNigunim.length > 0
-    ? allNigunim.filter(isNigunBookmarked).length
-    : savedBookmarks.nigunim.length;
-
-  const bmCard = document.createElement("div");
-  bmCard.className = "settings-block-card settings-action-card";
-  const bmInfo = document.createElement("div");
-  bmInfo.className = "settings-row-info";
-  const bmTitle = document.createElement("div");
-  bmTitle.className = "settings-row-title";
-  bmTitle.textContent = "Закладки";
-  const bmDesc = document.createElement("div");
-  bmDesc.className = "settings-row-desc";
-  bmDesc.textContent = `Сохранённых статей: ${savedArticlesCount}${savedNigunCount > 0 ? ` • нигунов: ${savedNigunCount}` : ""}`;
-  bmInfo.append(bmTitle, bmDesc);
-
-  const bmBtn = document.createElement("button");
-  bmBtn.type = "button";
-  bmBtn.className = "quote-btn primary";
-  bmBtn.textContent = "Перейти к закладкам →";
-  bmBtn.onclick = () => {
-    closeAuthModal();
-    currentMode = "ARTICLES";
-    currentRubric = "FAVORITES";
-    currentAuthor = "ALL";
-    currentCalendarFilter = null;
-    setActiveButton(document.querySelector('#mainTabs [data-mode="ARTICLES"]'));
-    renderRubricSubBar(allArticles);
-    renderContent();
-    document.getElementById("mainTabs")?.scrollIntoView({ behavior: "smooth", block: "start" });
-  };
-  bmCard.append(bmInfo, bmBtn);
-  list.appendChild(bmCard);
-
-  // 6. Удаление профиля и данных
-  const dangerCard = document.createElement("div");
-  dangerCard.className = "settings-danger-card";
-  const dangerTitle = document.createElement("div");
-  dangerTitle.className = "settings-danger-title";
-  dangerTitle.textContent = "Удаление профиля и данных";
-
-  if (!authState.confirmDelete) {
-    const dangerDesc = document.createElement("div");
-    dangerDesc.className = "settings-row-desc";
-    dangerDesc.textContent = "Удалит вашу строку из базы читателей АТО и очистит сохранённую сессию на этом устройстве.";
-    const deleteBtn = document.createElement("button");
-    deleteBtn.type = "button";
-    deleteBtn.className = "quote-btn auth-danger-btn";
-    deleteBtn.textContent = "Удалить мой профиль и данные";
-    deleteBtn.onclick = () => {
-      authState.confirmDelete = true;
-      authState.error = "";
-      renderAuthModalContent();
-    };
-    dangerCard.append(dangerTitle, dangerDesc, deleteBtn);
-  } else {
-    const confirmText = document.createElement("div");
-    confirmText.className = "settings-danger-confirm-text";
-    confirmText.textContent = "Вы уверены? Ваша запись профиля, статистика стриков в таблице АТО и данные входа будут удалены без возможности восстановления.";
-    const confirmActions = document.createElement("div");
-    confirmActions.className = "auth-actions-row";
-
-    const confirmBtn = document.createElement("button");
-    confirmBtn.type = "button";
-    confirmBtn.className = "quote-btn auth-danger-solid-btn";
-    confirmBtn.disabled = authState.deleting;
-    confirmBtn.textContent = authState.deleting ? "Удаление..." : "Да, удалить навсегда";
-    confirmBtn.onclick = async () => {
-      if (!isAuthApiConfigured() || !authState.token) {
-        clearStoredAuth();
-        renderAuthHeader();
-        closeAuthModal();
-        showAtoToast("Локальные данные очищены");
-        return;
-      }
-      authState.deleting = true;
-      authState.error = "";
-      renderAuthModalContent();
-      try {
-        const resp = await fetch(`${getAuthApiUrl()}/api/profile`, {
-          method: "DELETE",
-          headers: { "Authorization": `Bearer ${authState.token}` },
-        });
-        const data = await resp.json().catch(() => null);
-        if (resp.status === 401) {
-          clearStoredAuth();
-          renderAuthHeader();
-          closeAuthModal();
-          showAtoToast("Сессия истекла, локальные данные очищены");
-          return;
-        }
-        if (!resp.ok || !data || !data.ok) {
-          authState.error = mapAuthErrorMessage(data?.error, "Не удалось удалить профиль на сервере. Попробуйте позже.");
-          authState.deleting = false;
-          renderAuthModalContent();
-          return;
-        }
-        clearStoredAuth();
-        saveUserSettings({ show_in_leaderboard: true });
-        renderAuthHeader();
-        closeAuthModal();
-        showAtoToast("Профиль и данные удалены ✓");
-      } catch (_) {
-        authState.error = mapAuthErrorMessage("backend_unavailable", "Сервер сейчас недоступен — профиль не удалён.");
-        authState.deleting = false;
-        renderAuthModalContent();
-      }
-    };
-
-    const cancelDelBtn = document.createElement("button");
-    cancelDelBtn.type = "button";
-    cancelDelBtn.className = "quote-btn";
-    cancelDelBtn.disabled = authState.deleting;
-    cancelDelBtn.textContent = "Отмена";
-    cancelDelBtn.onclick = () => {
-      authState.confirmDelete = false;
-      renderAuthModalContent();
-    };
-
-    confirmActions.append(confirmBtn, cancelDelBtn);
-    dangerCard.append(dangerTitle, confirmText, confirmActions);
-  }
-  list.appendChild(dangerCard);
-
-  bodyEl.appendChild(list);
-}
-
-function renderAuthModalContent() {
-  const modal = document.getElementById("authModal");
-  const titleEl = document.getElementById("authModalTitle");
-  const bodyEl = document.getElementById("authModalBody");
-  if (!modal || !titleEl || !bodyEl) return;
-
-  bodyEl.innerHTML = "";
-
-  if (!authState.token || !authState.profile) {
-    renderLoginModalView(bodyEl, titleEl);
-    return;
-  }
-
-  const p = authState.profile;
-  const isComplete = Boolean(p.display_name && p.role_status && p.consent_given);
-  titleEl.textContent = "Профиль и настройки";
-
-  const tabsBar = document.createElement("div");
-  tabsBar.className = "auth-tabs-bar";
-  tabsBar.setAttribute("role", "tablist");
-  tabsBar.setAttribute("aria-label", "Разделы профиля");
-
-  [
-    { id: "profile", label: "👤 Профиль" },
-    { id: "settings", label: "⚙ Настройки" },
-  ].forEach((tab) => {
-    const tabBtn = document.createElement("button");
-    tabBtn.type = "button";
-    tabBtn.className = authState.activeTab === tab.id ? "auth-tab-btn active" : "auth-tab-btn";
-    tabBtn.setAttribute("role", "tab");
-    tabBtn.setAttribute("aria-selected", authState.activeTab === tab.id ? "true" : "false");
-    tabBtn.textContent = tab.label;
-    tabBtn.onclick = () => {
-      authState.activeTab = tab.id;
-      authState.error = "";
-      authState.confirmDelete = false;
-      renderAuthModalContent();
-    };
-    tabsBar.appendChild(tabBtn);
-  });
-  bodyEl.appendChild(tabsBar);
-
-  if (authState.error) {
-    const errBox = document.createElement("div");
-    errBox.className = "auth-error-box";
-    errBox.textContent = authState.error;
-    bodyEl.appendChild(errBox);
-  }
-
-  if (authState.activeTab === "settings") {
-    renderSettingsTabView(bodyEl, p);
-  } else {
-    renderProfileTabView(bodyEl, p, isComplete);
-  }
-}
-
-function openAuthModal(initialTab = "profile") {
-  const modal = document.getElementById("authModal");
-  if (!modal) return;
-  authState.error = "";
-  authState.confirmDelete = false;
-  if (initialTab === "settings" || initialTab === "profile") {
-    authState.activeTab = initialTab;
-  }
-  renderAuthModalContent();
-  modal.classList.add("open");
-  document.body.style.overflow = "hidden";
-}
-
-function closeAuthModal() {
-  if (authState.authenticating || authState.deleting) return;
-  const modal = document.getElementById("authModal");
-  if (!modal) return;
-  modal.classList.remove("open");
-  document.body.style.overflow = "";
-}
-
-window.onTelegramAuth = async function onTelegramAuth(tgUser) {
-  if (authState.authenticating) return;
-  if (!tgUser || typeof tgUser !== "object") return;
-  if (!isAuthApiConfigured()) {
-    authState.error = mapAuthErrorMessage("server_not_configured", "Сервер авторизации не настроен.");
-    renderAuthModalContent();
-    return;
-  }
-
-  authState.authenticating = true;
-  authState.error = "";
-  renderAuthModalContent();
-
-  try {
-    const resp = await fetch(`${getAuthApiUrl()}/api/auth/telegram`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(tgUser),
-    });
-    const data = await resp.json().catch(() => null);
-    if (!resp.ok || !data || !data.ok || !data.token) {
-      const code = resp.status === 403 && !data?.error ? "origin_not_allowed" : data?.error;
-      authState.error = mapAuthErrorMessage(
-        code,
-        "Не удалось подтвердить вход через Telegram. Попробуйте ещё раз."
-      );
-      return;
-    }
-
-    saveStoredAuth(data.token, data.profile, data.needs_profile);
-    authState.activeTab = "profile";
-    authState.editOpen = Boolean(data.needs_profile);
-    renderAuthHeader();
-    const streak = Math.max(1, Number(data.profile?.streak_days || 1));
-    showAtoToast(`Вход выполнен! Серия: ${streak} ${pluralizeDays(streak)} 🔥`);
-  } catch (_) {
-    authState.error = mapAuthErrorMessage(
-      "backend_unavailable",
-      "Сервер синхронизации сейчас недоступен. Сайт продолжает работать в режиме чтения."
-    );
-  } finally {
-    authState.authenticating = false;
-    renderAuthModalContent();
-  }
-};
-
-async function syncAuthSessionOnLoad() {
-  if (!authState.token || !isAuthApiConfigured()) return;
-  try {
-    const resp = await fetch(`${getAuthApiUrl()}/api/me`, {
-      method: "GET",
-      headers: { "Authorization": `Bearer ${authState.token}` },
-    });
-    if (resp.status === 401) {
-      clearStoredAuth();
-      renderAuthHeader();
-      return;
-    }
-    if (!resp.ok) return;
-    const data = await resp.json().catch(() => null);
-    if (data && data.ok && data.profile) {
-      saveStoredAuth(authState.token, data.profile, data.needs_profile);
-      renderAuthHeader();
-    }
-  } catch (_) {
-    // Сетевые сбои при проверке сессии не должны мешать чтению статей и нигунов
-  }
-}
-
-(function initAuthUi() {
-  applyUserSettings(getUserSettings());
-  loadStoredAuth();
-  renderAuthHeader();
-
-  const modal = document.getElementById("authModal");
-  const closeBtn = document.getElementById("authCloseBtn");
-  if (closeBtn) closeBtn.addEventListener("click", closeAuthModal);
-  if (modal) {
-    modal.addEventListener("click", (e) => {
-      if (e.target === modal) closeAuthModal();
-    });
-  }
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && modal && modal.classList.contains("open")) {
-      closeAuthModal();
-    }
-  });
-
-  syncAuthSessionOnLoad();
-})();
-// ================================================================================
 const scrollTopBtn = document.getElementById("scrollTopBtn");
 if (scrollTopBtn) {
   window.addEventListener("scroll", () => {
