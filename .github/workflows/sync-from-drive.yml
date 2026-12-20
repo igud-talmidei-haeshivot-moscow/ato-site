@@ -2,15 +2,16 @@ name: Sync Files from Google Drive Deploy Queue
 
 on:
   workflow_dispatch:
-  schedule:
-    - cron: '17 * * * *'
-  push:
-    branches: [ main ]
-    paths:
-      - '.github/workflows/sync-from-drive.yml'
+    inputs:
+      force_stale:
+        description: Allow applying files even if they shrink significantly or match a prior PR
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
+  pull-requests: write
 
 jobs:
   sync:
@@ -19,6 +20,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           token: ${{ secrets.SYNC_PAT || secrets.GITHUB_TOKEN }}
 
       - name: Set up Python
@@ -34,17 +36,20 @@ jobs:
       - name: Install PyYAML for workflow validation
         run: pip install pyyaml
 
-      - name: Fetch Deploy_Queue and sync changed files
+      - name: Fetch Deploy_Queue into branch drive-sync/queue
+        id: sync
+        env:
+          FORCE_STALE_INPUT: ${{ inputs.force_stale || 'false' }}
         run: |
           python3 - << 'EOF'
           import csv
+          import hashlib
           import io
           import json
           import os
           import py_compile
           import re
           import subprocess
-          import sys
           import tempfile
           import urllib.request
           from pathlib import Path
@@ -54,6 +59,7 @@ jobs:
           SHEET_ID = "1LfdjFX7AtPS-s8mzWMTcWnDHw6ABnSsO6uHakRDrdG4"
           CSV_URL = f"https://docs.google.com/spreadsheets/d/{SHEET_ID}/gviz/tq?tqx=out:csv&sheet=Deploy_Queue"
           UA = "Mozilla/5.0 (compatible; ATO-Deploy-Bot/1.0)"
+          FORCE_ALL = os.environ.get("FORCE_STALE_INPUT", "false").lower() == "true"
 
           req = urllib.request.Request(CSV_URL, headers={"User-Agent": UA})
           with urllib.request.urlopen(req, timeout=30) as resp:
@@ -86,7 +92,48 @@ jobs:
               finally:
                   tmp_path.unlink(missing_ok=True)
 
+          def try_three_way_merge(target_path: Path, base_commit: str, new_bytes: bytes):
+              if not target_path.exists():
+                  return new_bytes, "new_file"
+              check_base = subprocess.run(
+                  ["git", "cat-file", "-e", f"{base_commit}:{target_path.as_posix()}"],
+                  capture_output=True,
+                  text=True,
+              )
+              if check_base.returncode != 0:
+                  return None, f"base_commit {base_commit} not found for {target_path}"
+
+              diff_main = subprocess.run(
+                  ["git", "diff", "--quiet", base_commit, "HEAD", "--", target_path.as_posix()],
+              )
+              if diff_main.returncode == 0:
+                  return new_bytes, "clean_fast_forward"
+
+              base_show = subprocess.run(
+                  ["git", "show", f"{base_commit}:{target_path.as_posix()}"],
+                  capture_output=True,
+              )
+              with tempfile.TemporaryDirectory() as tmpd:
+                  tmp_dir = Path(tmpd)
+                  main_f = tmp_dir / "main"
+                  base_f = tmp_dir / "base"
+                  drive_f = tmp_dir / "drive"
+                  main_f.write_bytes(target_path.read_bytes())
+                  base_f.write_bytes(base_show.stdout)
+                  drive_f.write_bytes(new_bytes)
+                  merged = subprocess.run(
+                      ["git", "merge-file", "-p", str(main_f), str(base_f), str(drive_f)],
+                      capture_output=True,
+                  )
+                  if merged.returncode == 0:
+                      return merged.stdout, "three_way_merged"
+                  return None, f"merge conflict vs main since {base_commit[:7]}"
+
           changed_messages = []
+          changed_files = []
+          warnings = []
+          digest_parts = []
+
           for row in rows:
               enabled = str(row.get("enabled", "")).strip().upper()
               if enabled not in ("TRUE", "1", "YES"):
@@ -95,6 +142,8 @@ jobs:
               target_raw = (row.get("target_path") or "").strip().lstrip("/")
               file_id = extract_drive_id(row.get("drive_file_id") or "")
               commit_msg = (row.get("commit_message") or "").strip()
+              base_commit = (row.get("base_commit") or "").strip()
+              row_force = FORCE_ALL or (str(row.get("force", "")).strip().upper() in ("TRUE", "1", "YES"))
 
               if not target_raw or not file_id:
                   continue
@@ -124,32 +173,145 @@ jobs:
                   print(f"Unchanged: {target_raw}")
                   continue
 
-              validate_file(target_path, new_bytes)
+              final_bytes = new_bytes
+              merge_note = "direct_pr_diff"
+              if base_commit and target_path.exists():
+                  merged_bytes, merge_status = try_three_way_merge(target_path, base_commit, new_bytes)
+                  if merged_bytes is None:
+                      if row_force:
+                          merge_note = f"forced despite {merge_status}"
+                      else:
+                          msg = f"Skipped `{target_raw}`: {merge_status}"
+                          print(msg)
+                          warnings.append(msg)
+                          continue
+                  else:
+                      final_bytes = merged_bytes
+                      merge_note = merge_status
+              elif old_bytes is not None and not row_force:
+                  old_lines = len(old_bytes.splitlines())
+                  new_lines = len(new_bytes.splitlines())
+                  deleted_lines = old_lines - new_lines
+                  if old_lines > 50 and (new_lines < old_lines * 0.85 or deleted_lines > 120):
+                      msg = (
+                          f"Skipped `{target_raw}`: possible stale Drive snapshot "
+                          f"({old_lines} -> {new_lines} lines, -{deleted_lines}). "
+                          "Add base_commit or set force_stale=true to override."
+                      )
+                      print(msg)
+                      warnings.append(msg)
+                      continue
+
+              if old_bytes == final_bytes:
+                  print(f"Unchanged after merge: {target_raw}")
+                  continue
+
+              validate_file(target_path, final_bytes)
               target_path.parent.mkdir(parents=True, exist_ok=True)
-              target_path.write_bytes(new_bytes)
-              print(f"Updated & validated: {target_raw} ({len(new_bytes)} bytes)")
+              target_path.write_bytes(final_bytes)
+
+              file_sha = hashlib.sha256(final_bytes).hexdigest()
+              drive_sha = hashlib.sha256(new_bytes).hexdigest()
+              digest_parts.append(f"{target_raw}:{file_id}:{drive_sha}:{file_sha}")
+              changed_files.append(f"- `{target_raw}` ({len(final_bytes)} bytes, {merge_note})")
+              print(f"Prepared in PR branch: {target_raw} ({len(final_bytes)} bytes, {merge_note})")
               if commit_msg:
                   changed_messages.append(commit_msg)
+
+          digest = hashlib.sha256("\n".join(sorted(digest_parts)).encode("utf-8")).hexdigest()[:16] if digest_parts else ""
 
           msg_file = Path("/tmp/ato_deploy_commit_msg.txt")
           if changed_messages:
               if len(changed_messages) == 1:
                   msg_file.write_text(changed_messages[0], encoding="utf-8")
               else:
-                  summary = "Auto-sync updated files from Google Drive Deploy_Queue\n\n" + "\n".join(f"- {m}" for m in changed_messages)
+                  summary = "Drive Deploy_Queue sync\n\n" + "\n".join(f"- {m}" for m in changed_messages)
                   msg_file.write_text(summary, encoding="utf-8")
           else:
-              msg_file.write_text("Auto-sync updated files from Google Drive Deploy_Queue", encoding="utf-8")
+              msg_file.write_text("Drive Deploy_Queue sync", encoding="utf-8")
+
+          body_lines = [
+              "Автоматический Pull Request из `Deploy_Queue` (прямой push в `main` отключён).",
+              "",
+              "### Изменённые файлы",
+              *(changed_files or ["- Нет изменений"]),
+          ]
+          if warnings:
+              body_lines.extend(["", "### Пропущенные / предупреждения", *[f"- {w}" for w in warnings]])
+          body_lines.extend(["", f"<!-- drive-sync-digest: {digest} -->"])
+          Path("/tmp/ato_deploy_pr_body.md").write_text("\n".join(body_lines) + "\n", encoding="utf-8")
+
+          gh_out = os.environ.get("GITHUB_OUTPUT")
+          if gh_out:
+              with open(gh_out, "a", encoding="utf-8") as f:
+                  f.write(f"has_changes={'true' if digest_parts else 'false'}\n")
+                  f.write(f"digest={digest}\n")
+                  f.write(f"force_all={'true' if FORCE_ALL else 'false'}\n")
           EOF
 
-      - name: Commit and push synced changes
+      - name: Push branch drive-sync/queue and open/update Pull Request
+        if: steps.sync.outputs.has_changes == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.SYNC_PAT || secrets.GITHUB_TOKEN }}
+          SYNC_DIGEST: ${{ steps.sync.outputs.digest }}
+          FORCE_ALL: ${{ steps.sync.outputs.force_all }}
         run: |
+          set -euo pipefail
+          BRANCH="drive-sync/queue"
+          git fetch origin "$BRANCH" 2>/dev/null || true
+
+          ALREADY_SEEN=$(python3 - << 'PYEOF'
+          import json, os, subprocess
+          digest = os.environ["SYNC_DIGEST"]
+          force = os.environ["FORCE_ALL"] == "true"
+          if force or not digest:
+              print("false")
+              raise SystemExit(0)
+          res = subprocess.run(
+              ["gh", "pr", "list", "--state", "all", "--head", "drive-sync/queue", "--limit", "20", "--json", "number,state,body"],
+              capture_output=True, text=True, check=True
+          )
+          prs = json.loads(res.stdout or "[]")
+          marker = f"drive-sync-digest: {digest}"
+          seen = any(marker in (pr.get("body") or "") for pr in prs)
+          print("true" if seen else "false")
+          PYEOF
+          )
+
+          if [ "$ALREADY_SEEN" = "true" ]; then
+            echo "PR with digest $SYNC_DIGEST already exists or was processed earlier. Skipping."
+            exit 0
+          fi
+
+          OPEN_PR_NUM=$(python3 - << 'PYEOF'
+          import json, subprocess
+          res = subprocess.run(
+              ["gh", "pr", "list", "--state", "open", "--head", "drive-sync/queue", "--limit", "1", "--json", "number"],
+              capture_output=True, text=True, check=True
+          )
+          prs = json.loads(res.stdout or "[]")
+          print(prs[0]["number"] if prs else "")
+          PYEOF
+          )
+
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$BRANCH"
           git add -A
-          if ! git diff --staged --quiet; then
-            git commit -F /tmp/ato_deploy_commit_msg.txt
-            git push
+          if git diff --staged --quiet; then
+            echo "No staged changes to commit."
+            exit 0
+          fi
+          git commit -F /tmp/ato_deploy_commit_msg.txt
+          git push --force-with-lease origin "$BRANCH"
+
+          if [ -n "$OPEN_PR_NUM" ]; then
+            gh pr edit "$OPEN_PR_NUM" --body-file /tmp/ato_deploy_pr_body.md
+            echo "Updated open PR #$OPEN_PR_NUM"
           else
-            echo "No changes to commit."
+            gh pr create \
+              --base main \
+              --head "$BRANCH" \
+              --title "chore(drive-sync): update files from Deploy_Queue" \
+              --body-file /tmp/ato_deploy_pr_body.md
           fi
