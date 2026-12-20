@@ -69,6 +69,7 @@ const USERS_HEADERS = [
   'created_at',
   'updated_at',
   'consent_given',
+  'show_in_leaderboard',
 ];
 const ATO_SITE_URL = 'https://igud-talmidei-haeshivot-moscow.github.io/ato-site/';
 
@@ -243,7 +244,11 @@ function doPost(e) {
       return okText_('ok');
     }
 
-    if (payload && typeof payload === 'object' && (payload.action === 'auth_visit' || payload.action === 'profile_update')) {
+    if (
+      payload &&
+      typeof payload === 'object' &&
+      (payload.action === 'auth_visit' || payload.action === 'profile_update' || payload.action === 'profile_delete')
+    ) {
       setDebugBranch_('internal_' + payload.action);
       const cfg = getConfig_();
       if (!verifyInternalWorkerSecret_(cfg, payload.internal_secret)) {
@@ -252,6 +257,11 @@ function doPost(e) {
       }
       if (payload.action === 'auth_visit') {
         const res = handleAuthVisit_(cfg, payload);
+        flushDebug_();
+        return jsonOutput_(res);
+      }
+      if (payload.action === 'profile_delete') {
+        const res = handleProfileDelete_(cfg, payload);
         flushDebug_();
         return jsonOutput_(res);
       }
@@ -1207,6 +1217,13 @@ function getOrCreateUsersSheet_(cfg) {
     sheet.getRange('J:J').setNumberFormat('@');
   } else if (sheet.getLastRow() === 0) {
     sheet.appendRow(USERS_HEADERS);
+  } else {
+    // Безопасная миграция заголовков для существующего листа Users без потери данных
+    const headerCount = Math.max(sheet.getLastColumn(), USERS_HEADERS.length);
+    const headerRow = sheet.getRange(1, 1, 1, headerCount).getValues()[0];
+    if (String(headerRow[14] || '').trim() !== 'show_in_leaderboard') {
+      sheet.getRange(1, 15).setValue('show_in_leaderboard');
+    }
   }
   return sheet;
 }
@@ -1214,6 +1231,8 @@ function getOrCreateUsersSheet_(cfg) {
 function buildUserProfileObj_(row) {
   const consentRaw = String(row[13] || '').trim().toUpperCase();
   const consentGiven = consentRaw === 'TRUE';
+  const leaderboardRaw = String(row[14] || '').trim().toUpperCase();
+  const showInLeaderboard = leaderboardRaw === '' ? true : leaderboardRaw === 'TRUE';
   const displayName = String(row[3] || '').trim();
   const roleStatus = String(row[4] || '').trim();
   const interestsStr = String(row[6] || '').trim();
@@ -1236,6 +1255,7 @@ function buildUserProfileObj_(row) {
     created_at: String(row[11] || '').trim(),
     updated_at: String(row[12] || '').trim(),
     consent_given: consentGiven,
+    show_in_leaderboard: showInLeaderboard,
   };
 }
 
@@ -1282,6 +1302,7 @@ function handleAuthVisit_(cfg, payload) {
         dates.nowIso,
         dates.nowIso,
         'FALSE',
+        'TRUE',
       ];
       sheet.appendRow(newRow);
       const lastRow = sheet.getLastRow();
@@ -1298,6 +1319,9 @@ function handleAuthVisit_(cfg, payload) {
 
     const row = values[foundIdx].slice();
     while (row.length < USERS_HEADERS.length) row.push('');
+    if (String(row[14] || '').trim() === '') {
+      row[14] = 'TRUE';
+    }
 
     const lastVisit = formatSheetDateYmd_(row[9]);
     let streakDays = Math.max(1, Number(row[7] || 0) || 1);
@@ -1358,19 +1382,25 @@ function handleProfileUpdate_(cfg, payload) {
     return { ok: false, error: 'invalid_telegram_id' };
   }
 
+  const settingsOnly = payload.settings_only === true;
+  const hasLeaderboardFlag = typeof payload.show_in_leaderboard === 'boolean';
   const displayName = String(payload.display_name || '').trim().slice(0, 60);
   const roleStatus = String(payload.role_status || '').trim();
   const yeshivaOrCity = String(payload.yeshiva_or_city || '').trim().slice(0, 80);
   const consentGiven = payload.consent_given === true || String(payload.consent_given || '').trim().toUpperCase() === 'TRUE';
 
-  if (!displayName) {
-    return { ok: false, error: 'invalid_display_name' };
-  }
-  if (!USER_VALID_ROLE_STATUSES[roleStatus]) {
-    return { ok: false, error: 'invalid_role_status' };
-  }
-  if (!consentGiven) {
-    return { ok: false, error: 'consent_required' };
+  if (!settingsOnly) {
+    if (!displayName) {
+      return { ok: false, error: 'invalid_display_name' };
+    }
+    if (!USER_VALID_ROLE_STATUSES[roleStatus]) {
+      return { ok: false, error: 'invalid_role_status' };
+    }
+    if (!consentGiven) {
+      return { ok: false, error: 'consent_required' };
+    }
+  } else if (!hasLeaderboardFlag) {
+    return { ok: false, error: 'invalid_settings_payload' };
   }
 
   const rawInterests = Array.isArray(payload.interests)
@@ -1405,12 +1435,19 @@ function handleProfileUpdate_(cfg, payload) {
     while (row.length < USERS_HEADERS.length) row.push('');
     const nowIso = new Date().toISOString();
 
-    row[3] = displayName;
-    row[4] = roleStatus;
-    row[5] = yeshivaOrCity;
-    row[6] = cleanInterests.join(', ');
+    if (!settingsOnly) {
+      row[3] = displayName;
+      row[4] = roleStatus;
+      row[5] = yeshivaOrCity;
+      row[6] = cleanInterests.join(', ');
+      row[13] = 'TRUE';
+    }
+    if (hasLeaderboardFlag) {
+      row[14] = payload.show_in_leaderboard ? 'TRUE' : 'FALSE';
+    } else if (String(row[14] || '').trim() === '') {
+      row[14] = 'TRUE';
+    }
     row[12] = nowIso;
-    row[13] = 'TRUE';
 
     const rowNum = foundIdx + 1;
     sheet.getRange(rowNum, 1).setNumberFormat('@');
@@ -1423,6 +1460,33 @@ function handleProfileUpdate_(cfg, payload) {
       profile: profile,
       needs_profile: needsProfileSetup_(profile),
     };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function handleProfileDelete_(cfg, payload) {
+  const tgId = String(payload.telegram_id || '').trim();
+  if (!/^\d+$/.test(tgId)) {
+    return { ok: false, error: 'invalid_telegram_id' };
+  }
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const ss = SpreadsheetApp.openById(cfg.archiveSheetId);
+    const sheet = ss.getSheetByName(USERS_SHEET_NAME);
+    if (!sheet) {
+      return { ok: true, deleted: false };
+    }
+    const values = sheet.getDataRange().getValues();
+    for (let i = 1; i < values.length; i++) {
+      if (String(values[i][0] || '').trim() === tgId) {
+        sheet.deleteRow(i + 1);
+        return { ok: true, deleted: true };
+      }
+    }
+    return { ok: true, deleted: false };
   } finally {
     lock.releaseLock();
   }

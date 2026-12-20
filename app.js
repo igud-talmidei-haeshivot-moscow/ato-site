@@ -3094,20 +3094,54 @@ init();
 loadMoscowZmanim();
 loadParshaQuiz();
 
-// ================= ВХОД ЧЕРЕЗ TELEGRAM, СТРИК И ПРОФИЛЬ ЧИТАТЕЛЯ =================
+// ================= ВХОД ЧЕРЕЗ TELEGRAM, СТРИК, ПРОФИЛЬ И НАСТРОЙКИ =================
 const AUTH_TOKEN_STORAGE_KEY = "ato_auth_token_v1";
 const AUTH_PROFILE_STORAGE_KEY = "ato_auth_profile_v1";
+const USER_SETTINGS_STORAGE_KEY = "ato_settings_v1";
 const PROFILE_ROLES = ["Ученик ешивы", "Выпускник", "Семья / друг АТО", "Гость"];
 const PROFILE_INTERESTS = ["хасидус", "история", "нигуним", "тесты", "новости"];
+const FONT_SCALE_OPTIONS = [
+  { id: "normal", label: "Обычный", scale: "1" },
+  { id: "large", label: "Крупный", scale: "1.12" },
+  { id: "xlarge", label: "Очень крупный", scale: "1.24" },
+];
 
 const authState = {
   token: "",
   profile: null,
   needsProfile: false,
+  activeTab: "profile", // "profile" | "settings"
   editOpen: false,
   error: "",
   saving: false,
+  authenticating: false,
+  deleting: false,
+  confirmDelete: false,
 };
+
+function getUserSettings() {
+  const saved = readJsonStorage(USER_SETTINGS_STORAGE_KEY, null);
+  const fontSize = FONT_SCALE_OPTIONS.some(o => o.id === saved?.font_size) ? saved.font_size : "normal";
+  return {
+    show_in_leaderboard: saved && typeof saved.show_in_leaderboard === "boolean" ? saved.show_in_leaderboard : true,
+    show_streak_in_header: saved && typeof saved.show_streak_in_header === "boolean" ? saved.show_streak_in_header : true,
+    font_size: fontSize,
+  };
+}
+
+function saveUserSettings(patch) {
+  const next = { ...getUserSettings(), ...patch };
+  writeJsonStorage(USER_SETTINGS_STORAGE_KEY, next);
+  applyUserSettings(next);
+  return next;
+}
+
+function applyUserSettings(settingsObj) {
+  const s = settingsObj || getUserSettings();
+  const opt = FONT_SCALE_OPTIONS.find(o => o.id === s.font_size) || FONT_SCALE_OPTIONS[0];
+  document.documentElement.style.setProperty("--article-font-scale", opt.scale);
+  document.documentElement.setAttribute("data-font-size", opt.id);
+}
 
 function getAuthApiUrl() {
   const override = (typeof window !== "undefined" && window.ATO_AUTH_API_URL)
@@ -3147,6 +3181,9 @@ function saveStoredAuth(token, profile, needsProfile) {
   } catch (_) {}
   if (authState.profile) {
     writeJsonStorage(AUTH_PROFILE_STORAGE_KEY, authState.profile);
+    if (typeof authState.profile.show_in_leaderboard === "boolean") {
+      saveUserSettings({ show_in_leaderboard: authState.profile.show_in_leaderboard });
+    }
   } else {
     try { localStorage.removeItem(AUTH_PROFILE_STORAGE_KEY); } catch (_) {}
   }
@@ -3156,8 +3193,11 @@ function clearStoredAuth() {
   authState.token = "";
   authState.profile = null;
   authState.needsProfile = false;
+  authState.activeTab = "profile";
   authState.editOpen = false;
   authState.error = "";
+  authState.deleting = false;
+  authState.confirmDelete = false;
   try {
     localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
     localStorage.removeItem(AUTH_PROFILE_STORAGE_KEY);
@@ -3173,9 +3213,27 @@ function pluralizeDays(n) {
   return "дней";
 }
 
+function formatVisitDateLabel(ymd) {
+  const clean = String(ymd || "").trim();
+  const m = clean.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  return m ? `${m[3]}.${m[2]}.${m[1]}` : (clean || "—");
+}
+
 function getDisplayUserName(profile) {
   if (!profile) return "Читатель";
   return profile.display_name || profile.first_name || (profile.username ? `@${profile.username}` : "Читатель");
+}
+
+function mapAuthErrorMessage(code, fallback) {
+  const map = {
+    invalid_signature: "Не удалось проверить подпись Telegram. Попробуйте нажать «Войти через Telegram» ещё раз.",
+    auth_expired: "Данные входа Telegram устарели (старше 24 часов). Пожалуйста, войдите через виджет заново.",
+    backend_unavailable: "Сервер синхронизации сейчас недоступен — профиль временно не загружается, но сайт продолжает работать в режиме чтения.",
+    server_not_configured: "Сервер авторизации настраивается. Сайт продолжает работать в обычном режиме чтения.",
+    origin_not_allowed: "Запрос с этого адреса не разрешён настройками безопасности сервера (CORS).",
+    unauthorized: "Сессия входа истекла. Войдите через Telegram снова.",
+  };
+  return map[code] || fallback;
 }
 
 function renderAuthHeader() {
@@ -3188,20 +3246,36 @@ function renderAuthHeader() {
   btn.id = "authHeaderBtn";
 
   if (authState.token && authState.profile) {
+    const settings = getUserSettings();
     const streak = Math.max(1, Number(authState.profile.streak_days || 1));
+    const displayName = getDisplayUserName(authState.profile);
     btn.className = "auth-user-chip";
-    btn.title = "Открыть профиль и серию дней";
-    btn.setAttribute("aria-label", `Профиль: ${getDisplayUserName(authState.profile)}, серия ${streak} дн.`);
+    btn.title = "Открыть профиль и настройки";
+    btn.setAttribute("aria-label", `Открыть профиль и настройки: ${displayName}, серия ${streak} дн.`);
 
-    const streakSpan = document.createElement("span");
-    streakSpan.className = "auth-streak-badge";
-    streakSpan.textContent = `🔥 ${streak} дн.`;
+    if (settings.show_streak_in_header) {
+      const streakSpan = document.createElement("span");
+      streakSpan.className = "auth-streak-badge";
+      streakSpan.textContent = `🔥 ${streak} дн.`;
+
+      const sepSpan = document.createElement("span");
+      sepSpan.className = "auth-chip-sep";
+      sepSpan.setAttribute("aria-hidden", "true");
+      sepSpan.textContent = "|";
+
+      btn.append(streakSpan, sepSpan);
+    }
 
     const nameSpan = document.createElement("span");
     nameSpan.className = "auth-chip-name";
-    nameSpan.textContent = getDisplayUserName(authState.profile);
+    nameSpan.textContent = displayName;
 
-    btn.append(streakSpan, nameSpan);
+    const gearSpan = document.createElement("span");
+    gearSpan.className = "auth-chip-gear";
+    gearSpan.setAttribute("aria-hidden", "true");
+    gearSpan.textContent = "⚙";
+
+    btn.append(nameSpan, gearSpan);
   } else {
     btn.className = "auth-login-chip";
     btn.textContent = "Войти";
@@ -3233,65 +3307,86 @@ function mountTelegramLoginWidget(container) {
   container.appendChild(script);
 }
 
-function renderAuthModalContent() {
-  const modal = document.getElementById("authModal");
-  const titleEl = document.getElementById("authModalTitle");
-  const bodyEl = document.getElementById("authModalBody");
-  if (!modal || !titleEl || !bodyEl) return;
+function renderLoginModalView(bodyEl, titleEl) {
+  titleEl.textContent = "Вход через Telegram";
 
-  bodyEl.innerHTML = "";
+  const lead = document.createElement("p");
+  lead.className = "auth-lead";
+  lead.textContent = "Войдите в один клик через официальный виджет Telegram — без паролей и отдельных регистраций. Вход сохраняет вашу серию дней подряд, профиль читателя АТО и настройки.";
+  bodyEl.appendChild(lead);
 
-  if (!authState.token || !authState.profile) {
-    titleEl.textContent = "Вход через Telegram";
+  const benefits = document.createElement("ul");
+  benefits.className = "auth-benefits";
+  [
+    "🔥 Счётчик дней подряд и личный рекорд посещений",
+    "👤 Короткий профиль и персональные настройки чтения",
+    "🏆 Участие в рейтинге читателей АТО (по желанию)",
+  ].forEach((txt) => {
+    const li = document.createElement("li");
+    li.textContent = txt;
+    benefits.appendChild(li);
+  });
+  bodyEl.appendChild(benefits);
 
-    const lead = document.createElement("p");
-    lead.className = "auth-lead";
-    lead.textContent = "Войдите в один клик через официальный виджет Telegram — без паролей и отдельных регистраций. Вход сохраняет вашу серию дней подряд, профиль читателя АТО и учёт для будущего рейтинга.";
-    bodyEl.appendChild(lead);
+  if (authState.error) {
+    const errBox = document.createElement("div");
+    errBox.className = "auth-error-box";
+    errBox.textContent = authState.error;
+    bodyEl.appendChild(errBox);
+  }
 
-    const benefits = document.createElement("ul");
-    benefits.className = "auth-benefits";
-    [
-      "🔥 Счётчик дней подряд и личный рекорд посещений",
-      "👤 Короткий профиль (имя, статус, ешива/город и интересы)",
-      "🏆 Участие в будущем рейтинге читателей АТО",
-    ].forEach((txt) => {
-      const li = document.createElement("li");
-      li.textContent = txt;
-      benefits.appendChild(li);
-    });
-    bodyEl.appendChild(benefits);
-
-    if (authState.error) {
-      const errBox = document.createElement("div");
-      errBox.className = "auth-error-box";
-      errBox.textContent = authState.error;
-      bodyEl.appendChild(errBox);
-    }
-
+  if (authState.authenticating) {
+    const loadingBox = document.createElement("div");
+    loadingBox.className = "auth-loading-box";
+    loadingBox.setAttribute("role", "status");
+    const spinner = document.createElement("span");
+    spinner.className = "auth-spinner";
+    spinner.setAttribute("aria-hidden", "true");
+    const txt = document.createElement("span");
+    txt.textContent = "Проверяем вход через Telegram…";
+    loadingBox.append(spinner, txt);
+    bodyEl.appendChild(loadingBox);
+  } else {
     const widgetBox = document.createElement("div");
     widgetBox.className = "tg-widget-wrap";
     widgetBox.id = "tgLoginWidgetSlot";
     bodyEl.appendChild(widgetBox);
     mountTelegramLoginWidget(widgetBox);
-
-    if (!isAuthApiConfigured()) {
-      const cfgHint = document.createElement("p");
-      cfgHint.className = "auth-api-hint";
-      cfgHint.textContent = "Примечание: адрес API (ATO_AUTH_API_URL) ещё не задан для этого окружения.";
-      bodyEl.appendChild(cfgHint);
-    }
-
-    const honestNote = document.createElement("p");
-    honestNote.className = "auth-honest-note";
-    honestNote.textContent = "Все статьи, выпуски, нигуним и тесты можно читать и проходить свободно без входа.";
-    bodyEl.appendChild(honestNote);
-    return;
   }
 
-  const p = authState.profile;
-  const isComplete = Boolean(p.display_name && p.role_status && p.consent_given);
-  titleEl.textContent = "Профиль читателя АТО";
+  if (!isAuthApiConfigured()) {
+    const cfgHint = document.createElement("p");
+    cfgHint.className = "auth-api-hint";
+    cfgHint.textContent = "Примечание: адрес API (ATO_AUTH_API_URL) ещё не задан для этого окружения.";
+    bodyEl.appendChild(cfgHint);
+  }
+
+  const honestNote = document.createElement("p");
+  honestNote.className = "auth-honest-note";
+  honestNote.textContent = "Все статьи, выпуски, нигуним и тесты можно читать и проходить свободно без входа.";
+  bodyEl.appendChild(honestNote);
+}
+
+function renderProfileTabView(bodyEl, p, isComplete) {
+  const userBanner = document.createElement("div");
+  userBanner.className = "auth-user-banner";
+  const userMain = document.createElement("div");
+  userMain.className = "auth-user-main";
+  const userTitle = document.createElement("div");
+  userTitle.className = "auth-user-title";
+  userTitle.textContent = getDisplayUserName(p);
+  userMain.appendChild(userTitle);
+  if (p.username) {
+    const handle = document.createElement("div");
+    handle.className = "auth-user-handle";
+    handle.textContent = `@${String(p.username).replace(/^@/, "")}`;
+    userMain.appendChild(handle);
+  }
+  const statusPill = document.createElement("span");
+  statusPill.className = isComplete ? "auth-status-pill ok" : "auth-status-pill pending";
+  statusPill.textContent = isComplete ? "Анкета заполнена ✓" : "Заполните анкету";
+  userBanner.append(userMain, statusPill);
+  bodyEl.appendChild(userBanner);
 
   const statsGrid = document.createElement("div");
   statsGrid.className = "auth-stats-grid";
@@ -3300,10 +3395,10 @@ function renderAuthModalContent() {
   const visits = Math.max(1, Number(p.total_visits || 1));
 
   [
-    { label: "Текущий стрик", value: `🔥 ${streak} ${pluralizeDays(streak)} подряд` },
+    { label: "Текущий стрик (МСК)", value: `🔥 ${streak} ${pluralizeDays(streak)} подряд` },
     { label: "Лучший стрик", value: `🏆 ${best} ${pluralizeDays(best)}` },
     { label: "Всего визитов", value: String(visits) },
-    { label: "Профиль", value: isComplete ? "Заполнен ✓" : "Не заполнен" },
+    { label: "Последний визит", value: formatVisitDateLabel(p.last_visit_date) },
   ].forEach((stat) => {
     const tile = document.createElement("div");
     tile.className = "auth-stat-tile";
@@ -3317,13 +3412,6 @@ function renderAuthModalContent() {
     statsGrid.appendChild(tile);
   });
   bodyEl.appendChild(statsGrid);
-
-  if (authState.error) {
-    const errBox = document.createElement("div");
-    errBox.className = "auth-error-box";
-    errBox.textContent = authState.error;
-    bodyEl.appendChild(errBox);
-  }
 
   const shouldShowForm = !isComplete || authState.editOpen;
 
@@ -3345,6 +3433,7 @@ function renderAuthModalContent() {
     };
 
     addLine("Имя / ник:", p.display_name || p.first_name);
+    if (p.username) addLine("Telegram:", `@${String(p.username).replace(/^@/, "")}`);
     addLine("Статус:", p.role_status);
     addLine("Ешива / город:", p.yeshiva_or_city);
     addLine("Интересы:", Array.isArray(p.interests) && p.interests.length ? p.interests.join(", ") : "—");
@@ -3356,9 +3445,19 @@ function renderAuthModalContent() {
     const editBtn = document.createElement("button");
     editBtn.type = "button";
     editBtn.className = "quote-btn primary";
-    editBtn.textContent = "Редактировать профиль";
+    editBtn.textContent = "Редактировать анкету";
     editBtn.onclick = () => {
       authState.editOpen = true;
+      authState.error = "";
+      renderAuthModalContent();
+    };
+
+    const goSettingsBtn = document.createElement("button");
+    goSettingsBtn.type = "button";
+    goSettingsBtn.className = "quote-btn";
+    goSettingsBtn.textContent = "⚙ Настройки";
+    goSettingsBtn.onclick = () => {
+      authState.activeTab = "settings";
       authState.error = "";
       renderAuthModalContent();
     };
@@ -3374,7 +3473,7 @@ function renderAuthModalContent() {
       showAtoToast("Вы вышли из профиля");
     };
 
-    actions.append(editBtn, logoutBtn);
+    actions.append(editBtn, goSettingsBtn, logoutBtn);
     bodyEl.appendChild(actions);
     return;
   }
@@ -3384,10 +3483,9 @@ function renderAuthModalContent() {
 
   const formTitle = document.createElement("div");
   formTitle.className = "auth-form-heading";
-  formTitle.textContent = isComplete ? "Редактирование профиля" : "Заполните короткий профиль (1 минута)";
+  formTitle.textContent = isComplete ? "Редактирование анкеты" : "Заполните короткую анкету (1 минута)";
   form.appendChild(formTitle);
 
-  // 1. Имя / ник
   const nameGroup = document.createElement("label");
   nameGroup.className = "auth-field";
   const nameLbl = document.createElement("span");
@@ -3403,7 +3501,6 @@ function renderAuthModalContent() {
   nameGroup.append(nameLbl, nameInput);
   form.appendChild(nameGroup);
 
-  // 2. Статус
   const roleGroup = document.createElement("label");
   roleGroup.className = "auth-field";
   const roleLbl = document.createElement("span");
@@ -3426,7 +3523,6 @@ function renderAuthModalContent() {
   roleGroup.append(roleLbl, roleSelect);
   form.appendChild(roleGroup);
 
-  // 3. Ешива или город
   const placeGroup = document.createElement("label");
   placeGroup.className = "auth-field";
   const placeLbl = document.createElement("span");
@@ -3441,7 +3537,6 @@ function renderAuthModalContent() {
   placeGroup.append(placeLbl, placeInput);
   form.appendChild(placeGroup);
 
-  // 4. Интересы
   const intGroup = document.createElement("div");
   intGroup.className = "auth-field";
   const intLbl = document.createElement("span");
@@ -3466,7 +3561,6 @@ function renderAuthModalContent() {
   intGroup.append(intLbl, intGrid);
   form.appendChild(intGroup);
 
-  // 5. Согласие
   const consentLabel = document.createElement("label");
   consentLabel.className = "auth-consent-row";
   const consentCb = document.createElement("input");
@@ -3485,7 +3579,7 @@ function renderAuthModalContent() {
   saveBtn.type = "submit";
   saveBtn.className = "quote-btn primary";
   saveBtn.disabled = authState.saving;
-  saveBtn.textContent = authState.saving ? "Сохранение..." : "Сохранить профиль";
+  saveBtn.textContent = authState.saving ? "Сохранение..." : "Сохранить анкету";
 
   const logoutBtn = document.createElement("button");
   logoutBtn.type = "button";
@@ -3517,7 +3611,7 @@ function renderAuthModalContent() {
   form.onsubmit = async (e) => {
     e.preventDefault();
     if (!isAuthApiConfigured()) {
-      authState.error = "Адрес API авторизации (ATO_AUTH_API_URL) ещё не настроен.";
+      authState.error = mapAuthErrorMessage("server_not_configured", "Сервер профиля не настроен.");
       renderAuthModalContent();
       return;
     }
@@ -3539,6 +3633,7 @@ function renderAuthModalContent() {
     renderAuthModalContent();
 
     try {
+      const settings = getUserSettings();
       const resp = await fetch(`${getAuthApiUrl()}/api/profile`, {
         method: "POST",
         headers: {
@@ -3551,17 +3646,18 @@ function renderAuthModalContent() {
           yeshiva_or_city: yeshivaOrCity,
           interests,
           consent_given: consentGiven,
+          show_in_leaderboard: settings.show_in_leaderboard,
         }),
       });
       const data = await resp.json().catch(() => null);
       if (resp.status === 401) {
         clearStoredAuth();
         renderAuthHeader();
-        authState.error = "Сессия истекла. Пожалуйста, войдите снова.";
+        authState.error = mapAuthErrorMessage("unauthorized", "Сессия истекла.");
         return;
       }
       if (!resp.ok || !data || !data.ok) {
-        authState.error = "Не удалось сохранить профиль. Попробуйте чуть позже.";
+        authState.error = mapAuthErrorMessage(data?.error, "Не удалось сохранить анкету. Попробуйте чуть позже.");
         return;
       }
       saveStoredAuth(authState.token, data.profile, data.needs_profile);
@@ -3569,7 +3665,7 @@ function renderAuthModalContent() {
       renderAuthHeader();
       showAtoToast("Профиль сохранён ✓");
     } catch (_) {
-      authState.error = "Сервис профиля временно недоступен. Чтение сайта работает в обычном режиме.";
+      authState.error = mapAuthErrorMessage("backend_unavailable", "Сервис профиля временно недоступен.");
     } finally {
       authState.saving = false;
       renderAuthModalContent();
@@ -3579,16 +3675,366 @@ function renderAuthModalContent() {
   bodyEl.appendChild(form);
 }
 
-function openAuthModal() {
+function createSettingsToggleRow(titleText, descText, checked, onToggle) {
+  const row = document.createElement("label");
+  row.className = "settings-toggle-row";
+
+  const info = document.createElement("div");
+  info.className = "settings-row-info";
+  const title = document.createElement("div");
+  title.className = "settings-row-title";
+  title.textContent = titleText;
+  const desc = document.createElement("div");
+  desc.className = "settings-row-desc";
+  desc.textContent = descText;
+  info.append(title, desc);
+
+  const switchWrap = document.createElement("span");
+  switchWrap.className = "ato-switch";
+  const input = document.createElement("input");
+  input.type = "checkbox";
+  input.checked = Boolean(checked);
+  input.onchange = () => onToggle(input.checked, input);
+  const slider = document.createElement("span");
+  slider.className = "ato-switch-slider";
+  switchWrap.append(input, slider);
+
+  row.append(info, switchWrap);
+  return row;
+}
+
+function renderSettingsTabView(bodyEl, p) {
+  const settings = getUserSettings();
+  const leaderboardVal = typeof p?.show_in_leaderboard === "boolean"
+    ? p.show_in_leaderboard
+    : settings.show_in_leaderboard;
+
+  const list = document.createElement("div");
+  list.className = "settings-list";
+
+  // 1. Рейтинг читателей АТО (сервер + localStorage)
+  list.appendChild(
+    createSettingsToggleRow(
+      "Участие в рейтинге читателей АТО",
+      "Показывать ваш стрик и имя в будущем общем рейтинге сообщества",
+      leaderboardVal,
+      async (nextVal, inputEl) => {
+        saveUserSettings({ show_in_leaderboard: nextVal });
+        if (authState.profile) {
+          authState.profile = { ...authState.profile, show_in_leaderboard: nextVal };
+          writeJsonStorage(AUTH_PROFILE_STORAGE_KEY, authState.profile);
+        }
+        if (!isAuthApiConfigured() || !authState.token) return;
+        inputEl.disabled = true;
+        try {
+          const resp = await fetch(`${getAuthApiUrl()}/api/profile`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "Authorization": `Bearer ${authState.token}`,
+            },
+            body: JSON.stringify({
+              settings_only: true,
+              show_in_leaderboard: nextVal,
+            }),
+          });
+          const data = await resp.json().catch(() => null);
+          if (resp.status === 401) {
+            clearStoredAuth();
+            renderAuthHeader();
+            authState.error = mapAuthErrorMessage("unauthorized", "Сессия истекла.");
+            renderAuthModalContent();
+            return;
+          }
+          if (!resp.ok || !data || !data.ok) {
+            throw new Error(data?.error || "save_failed");
+          }
+          saveStoredAuth(authState.token, data.profile, data.needs_profile);
+          showAtoToast(nextVal ? "Участие в рейтинге включено ✓" : "Участие в рейтинге скрыто ✓");
+        } catch (_) {
+          saveUserSettings({ show_in_leaderboard: !nextVal });
+          if (authState.profile) {
+            authState.profile = { ...authState.profile, show_in_leaderboard: !nextVal };
+            writeJsonStorage(AUTH_PROFILE_STORAGE_KEY, authState.profile);
+          }
+          inputEl.checked = !nextVal;
+          authState.error = mapAuthErrorMessage("backend_unavailable", "Не удалось синхронизировать настройку.");
+          renderAuthModalContent();
+        } finally {
+          inputEl.disabled = false;
+        }
+      }
+    )
+  );
+
+  // 2. Счётчик стрика в шапке (локально в localStorage)
+  list.appendChild(
+    createSettingsToggleRow(
+      "Показывать счётчик стрика в шапке сайта",
+      "Отображать 🔥 дни подряд рядом с вашим именем в верхней панели",
+      settings.show_streak_in_header,
+      (nextVal) => {
+        saveUserSettings({ show_streak_in_header: nextVal });
+        renderAuthHeader();
+        showAtoToast(nextVal ? "Стрик в шапке включён" : "Стрик в шапке скрыт");
+      }
+    )
+  );
+
+  // 3. Размер шрифта для чтения статей (локально в localStorage)
+  const fontCard = document.createElement("div");
+  fontCard.className = "settings-block-card";
+  const fontTitle = document.createElement("div");
+  fontTitle.className = "settings-row-title";
+  fontTitle.textContent = "Размер шрифта для чтения статей";
+  const fontDesc = document.createElement("div");
+  fontDesc.className = "settings-row-desc";
+  fontDesc.textContent = "Применяется к карточкам статей, цитатам и описаниям на сайте";
+  const fontGroup = document.createElement("div");
+  fontGroup.className = "settings-segmented";
+  fontGroup.setAttribute("role", "group");
+  fontGroup.setAttribute("aria-label", "Размер шрифта для чтения статей");
+
+  FONT_SCALE_OPTIONS.forEach((opt) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = settings.font_size === opt.id ? "settings-seg-btn active" : "settings-seg-btn";
+    btn.textContent = opt.label;
+    btn.onclick = () => {
+      saveUserSettings({ font_size: opt.id });
+      renderAuthModalContent();
+      showAtoToast(`Шрифт: ${opt.label}`);
+    };
+    fontGroup.appendChild(btn);
+  });
+  fontCard.append(fontTitle, fontDesc, fontGroup);
+  list.appendChild(fontCard);
+
+  // 4. Напоминания о новых выпусках (Telegram-бот)
+  const notifyCard = document.createElement("div");
+  notifyCard.className = "settings-block-card settings-action-card";
+  const notifyInfo = document.createElement("div");
+  notifyInfo.className = "settings-row-info";
+  const notifyTitle = document.createElement("div");
+  notifyTitle.className = "settings-row-title";
+  notifyTitle.textContent = "Напоминания о новых выпусках";
+  const notifyDesc = document.createElement("div");
+  notifyDesc.className = "settings-row-desc";
+  notifyDesc.textContent = "Подписка управляется в Telegram-боте @TG_TOKEN_ATObot (кнопка «🔔 Новый выпуск», тихое сообщение 1 раз в месяц при выходе номера).";
+  notifyInfo.append(notifyTitle, notifyDesc);
+
+  const notifyLink = document.createElement("a");
+  notifyLink.href = ATO_BOT_URL;
+  notifyLink.target = "_blank";
+  notifyLink.rel = "noopener noreferrer";
+  notifyLink.className = "quote-btn";
+  notifyLink.textContent = "Открыть @TG_TOKEN_ATObot ↗";
+  notifyCard.append(notifyInfo, notifyLink);
+  list.appendChild(notifyCard);
+
+  // 5. Закладки
+  const savedBookmarks = getBookmarksState();
+  const savedArticlesCount = allArticles.length > 0
+    ? allArticles.filter(isArticleBookmarked).length
+    : savedBookmarks.articles.length;
+  const savedNigunCount = allNigunim.length > 0
+    ? allNigunim.filter(isNigunBookmarked).length
+    : savedBookmarks.nigunim.length;
+
+  const bmCard = document.createElement("div");
+  bmCard.className = "settings-block-card settings-action-card";
+  const bmInfo = document.createElement("div");
+  bmInfo.className = "settings-row-info";
+  const bmTitle = document.createElement("div");
+  bmTitle.className = "settings-row-title";
+  bmTitle.textContent = "Закладки";
+  const bmDesc = document.createElement("div");
+  bmDesc.className = "settings-row-desc";
+  bmDesc.textContent = `Сохранённых статей: ${savedArticlesCount}${savedNigunCount > 0 ? ` • нигунов: ${savedNigunCount}` : ""}`;
+  bmInfo.append(bmTitle, bmDesc);
+
+  const bmBtn = document.createElement("button");
+  bmBtn.type = "button";
+  bmBtn.className = "quote-btn primary";
+  bmBtn.textContent = "Перейти к закладкам →";
+  bmBtn.onclick = () => {
+    closeAuthModal();
+    currentMode = "ARTICLES";
+    currentRubric = "FAVORITES";
+    currentAuthor = "ALL";
+    currentCalendarFilter = null;
+    setActiveButton(document.querySelector('#mainTabs [data-mode="ARTICLES"]'));
+    renderRubricSubBar(allArticles);
+    renderContent();
+    document.getElementById("mainTabs")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+  bmCard.append(bmInfo, bmBtn);
+  list.appendChild(bmCard);
+
+  // 6. Удаление профиля и данных
+  const dangerCard = document.createElement("div");
+  dangerCard.className = "settings-danger-card";
+  const dangerTitle = document.createElement("div");
+  dangerTitle.className = "settings-danger-title";
+  dangerTitle.textContent = "Удаление профиля и данных";
+
+  if (!authState.confirmDelete) {
+    const dangerDesc = document.createElement("div");
+    dangerDesc.className = "settings-row-desc";
+    dangerDesc.textContent = "Удалит вашу строку из базы читателей АТО и очистит сохранённую сессию на этом устройстве.";
+    const deleteBtn = document.createElement("button");
+    deleteBtn.type = "button";
+    deleteBtn.className = "quote-btn auth-danger-btn";
+    deleteBtn.textContent = "Удалить мой профиль и данные";
+    deleteBtn.onclick = () => {
+      authState.confirmDelete = true;
+      authState.error = "";
+      renderAuthModalContent();
+    };
+    dangerCard.append(dangerTitle, dangerDesc, deleteBtn);
+  } else {
+    const confirmText = document.createElement("div");
+    confirmText.className = "settings-danger-confirm-text";
+    confirmText.textContent = "Вы уверены? Ваша запись профиля, статистика стриков в таблице АТО и данные входа будут удалены без возможности восстановления.";
+    const confirmActions = document.createElement("div");
+    confirmActions.className = "auth-actions-row";
+
+    const confirmBtn = document.createElement("button");
+    confirmBtn.type = "button";
+    confirmBtn.className = "quote-btn auth-danger-solid-btn";
+    confirmBtn.disabled = authState.deleting;
+    confirmBtn.textContent = authState.deleting ? "Удаление..." : "Да, удалить навсегда";
+    confirmBtn.onclick = async () => {
+      if (!isAuthApiConfigured() || !authState.token) {
+        clearStoredAuth();
+        renderAuthHeader();
+        closeAuthModal();
+        showAtoToast("Локальные данные очищены");
+        return;
+      }
+      authState.deleting = true;
+      authState.error = "";
+      renderAuthModalContent();
+      try {
+        const resp = await fetch(`${getAuthApiUrl()}/api/profile`, {
+          method: "DELETE",
+          headers: { "Authorization": `Bearer ${authState.token}` },
+        });
+        const data = await resp.json().catch(() => null);
+        if (resp.status === 401) {
+          clearStoredAuth();
+          renderAuthHeader();
+          closeAuthModal();
+          showAtoToast("Сессия истекла, локальные данные очищены");
+          return;
+        }
+        if (!resp.ok || !data || !data.ok) {
+          authState.error = mapAuthErrorMessage(data?.error, "Не удалось удалить профиль на сервере. Попробуйте позже.");
+          authState.deleting = false;
+          renderAuthModalContent();
+          return;
+        }
+        clearStoredAuth();
+        saveUserSettings({ show_in_leaderboard: true });
+        renderAuthHeader();
+        closeAuthModal();
+        showAtoToast("Профиль и данные удалены ✓");
+      } catch (_) {
+        authState.error = mapAuthErrorMessage("backend_unavailable", "Сервер сейчас недоступен — профиль не удалён.");
+        authState.deleting = false;
+        renderAuthModalContent();
+      }
+    };
+
+    const cancelDelBtn = document.createElement("button");
+    cancelDelBtn.type = "button";
+    cancelDelBtn.className = "quote-btn";
+    cancelDelBtn.disabled = authState.deleting;
+    cancelDelBtn.textContent = "Отмена";
+    cancelDelBtn.onclick = () => {
+      authState.confirmDelete = false;
+      renderAuthModalContent();
+    };
+
+    confirmActions.append(confirmBtn, cancelDelBtn);
+    dangerCard.append(dangerTitle, confirmText, confirmActions);
+  }
+  list.appendChild(dangerCard);
+
+  bodyEl.appendChild(list);
+}
+
+function renderAuthModalContent() {
+  const modal = document.getElementById("authModal");
+  const titleEl = document.getElementById("authModalTitle");
+  const bodyEl = document.getElementById("authModalBody");
+  if (!modal || !titleEl || !bodyEl) return;
+
+  bodyEl.innerHTML = "";
+
+  if (!authState.token || !authState.profile) {
+    renderLoginModalView(bodyEl, titleEl);
+    return;
+  }
+
+  const p = authState.profile;
+  const isComplete = Boolean(p.display_name && p.role_status && p.consent_given);
+  titleEl.textContent = "Профиль и настройки";
+
+  const tabsBar = document.createElement("div");
+  tabsBar.className = "auth-tabs-bar";
+  tabsBar.setAttribute("role", "tablist");
+  tabsBar.setAttribute("aria-label", "Разделы профиля");
+
+  [
+    { id: "profile", label: "👤 Профиль" },
+    { id: "settings", label: "⚙ Настройки" },
+  ].forEach((tab) => {
+    const tabBtn = document.createElement("button");
+    tabBtn.type = "button";
+    tabBtn.className = authState.activeTab === tab.id ? "auth-tab-btn active" : "auth-tab-btn";
+    tabBtn.setAttribute("role", "tab");
+    tabBtn.setAttribute("aria-selected", authState.activeTab === tab.id ? "true" : "false");
+    tabBtn.textContent = tab.label;
+    tabBtn.onclick = () => {
+      authState.activeTab = tab.id;
+      authState.error = "";
+      authState.confirmDelete = false;
+      renderAuthModalContent();
+    };
+    tabsBar.appendChild(tabBtn);
+  });
+  bodyEl.appendChild(tabsBar);
+
+  if (authState.error) {
+    const errBox = document.createElement("div");
+    errBox.className = "auth-error-box";
+    errBox.textContent = authState.error;
+    bodyEl.appendChild(errBox);
+  }
+
+  if (authState.activeTab === "settings") {
+    renderSettingsTabView(bodyEl, p);
+  } else {
+    renderProfileTabView(bodyEl, p, isComplete);
+  }
+}
+
+function openAuthModal(initialTab = "profile") {
   const modal = document.getElementById("authModal");
   if (!modal) return;
   authState.error = "";
+  authState.confirmDelete = false;
+  if (initialTab === "settings" || initialTab === "profile") {
+    authState.activeTab = initialTab;
+  }
   renderAuthModalContent();
   modal.classList.add("open");
   document.body.style.overflow = "hidden";
 }
 
 function closeAuthModal() {
+  if (authState.authenticating || authState.deleting) return;
   const modal = document.getElementById("authModal");
   if (!modal) return;
   modal.classList.remove("open");
@@ -3596,14 +4042,18 @@ function closeAuthModal() {
 }
 
 window.onTelegramAuth = async function onTelegramAuth(tgUser) {
+  if (authState.authenticating) return;
   if (!tgUser || typeof tgUser !== "object") return;
   if (!isAuthApiConfigured()) {
-    authState.error = "Адрес API авторизации (ATO_AUTH_API_URL) ещё не настроен.";
+    authState.error = mapAuthErrorMessage("server_not_configured", "Сервер авторизации не настроен.");
     renderAuthModalContent();
     return;
   }
 
+  authState.authenticating = true;
   authState.error = "";
+  renderAuthModalContent();
+
   try {
     const resp = await fetch(`${getAuthApiUrl()}/api/auth/telegram`, {
       method: "POST",
@@ -3612,19 +4062,27 @@ window.onTelegramAuth = async function onTelegramAuth(tgUser) {
     });
     const data = await resp.json().catch(() => null);
     if (!resp.ok || !data || !data.ok || !data.token) {
-      authState.error = "Не удалось подтвердить вход через Telegram. Попробуйте ещё раз.";
-      renderAuthModalContent();
+      const code = resp.status === 403 && !data?.error ? "origin_not_allowed" : data?.error;
+      authState.error = mapAuthErrorMessage(
+        code,
+        "Не удалось подтвердить вход через Telegram. Попробуйте ещё раз."
+      );
       return;
     }
 
     saveStoredAuth(data.token, data.profile, data.needs_profile);
+    authState.activeTab = "profile";
     authState.editOpen = Boolean(data.needs_profile);
     renderAuthHeader();
-    renderAuthModalContent();
     const streak = Math.max(1, Number(data.profile?.streak_days || 1));
     showAtoToast(`Вход выполнен! Серия: ${streak} ${pluralizeDays(streak)} 🔥`);
   } catch (_) {
-    authState.error = "Не удалось связаться с сервером авторизации. Попробуйте позже.";
+    authState.error = mapAuthErrorMessage(
+      "backend_unavailable",
+      "Сервер синхронизации сейчас недоступен. Сайт продолжает работать в режиме чтения."
+    );
+  } finally {
+    authState.authenticating = false;
     renderAuthModalContent();
   }
 };
@@ -3653,6 +4111,7 @@ async function syncAuthSessionOnLoad() {
 }
 
 (function initAuthUi() {
+  applyUserSettings(getUserSettings());
   loadStoredAuth();
   renderAuthHeader();
 

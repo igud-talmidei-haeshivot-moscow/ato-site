@@ -1,4 +1,4 @@
-const STATIC_CACHE = "ato-static-v2";
+const STATIC_CACHE = "ato-static-v3";
 const DATA_CACHE = "ato-data-v1";
 const AUDIO_CACHE = "ato-audio-v1";
 const MAX_AUDIO_CACHE_ITEMS = 20;
@@ -6,8 +6,8 @@ const MAX_AUDIO_CACHE_ITEMS = 20;
 const APP_SHELL = [
   "./",
   "./index.html",
-  "./style.css",
-  "./app.js",
+  "./style.css?v=20261220-2",
+  "./app.js?v=20261220-2",
   "./logo.png",
   "./icon-192.png",
   "./icon-512.png",

@@ -682,7 +682,7 @@ function getAllowedOrigin(request) {
 function buildCorsHeaders(allowedOrigin) {
   const headers = {
     'Vary': 'Origin',
-    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, Authorization',
     'Access-Control-Max-Age': '86400',
   };
@@ -980,6 +980,34 @@ async function handleApiRequest(request, url, env) {
       return apiJson({ ok: false, error: 'invalid_json' }, 400, allowedOrigin);
     }
 
+    const settingsOnly = body?.settings_only === true;
+    const hasLeaderboardFlag = typeof body?.show_in_leaderboard === 'boolean';
+    if (body?.show_in_leaderboard !== undefined && !hasLeaderboardFlag) {
+      return apiJson({ ok: false, error: 'invalid_show_in_leaderboard' }, 400, allowedOrigin);
+    }
+
+    if (settingsOnly) {
+      if (!hasLeaderboardFlag) {
+        return apiJson({ ok: false, error: 'invalid_settings_payload' }, 400, allowedOrigin);
+      }
+      try {
+        const gasRes = await callGasInternal(env, {
+          action: 'profile_update',
+          telegram_id: session.sub,
+          settings_only: true,
+          show_in_leaderboard: body.show_in_leaderboard,
+        });
+        return apiJson({
+          ok: true,
+          profile: gasRes.profile,
+          needs_profile: Boolean(gasRes.needs_profile),
+        }, 200, allowedOrigin);
+      } catch (err) {
+        console.error('/api/profile settings_only GAS error:', err);
+        return apiJson({ ok: false, error: 'backend_unavailable' }, 502, allowedOrigin);
+      }
+    }
+
     const displayName = String(body?.display_name || '').trim();
     const roleStatus = String(body?.role_status || '').trim();
     const yeshivaOrCity = String(body?.yeshiva_or_city || '').trim();
@@ -1009,7 +1037,7 @@ async function handleApiRequest(request, url, env) {
     }
 
     try {
-      const gasRes = await callGasInternal(env, {
+      const gasPayload = {
         action: 'profile_update',
         telegram_id: session.sub,
         display_name: displayName,
@@ -1017,7 +1045,11 @@ async function handleApiRequest(request, url, env) {
         yeshiva_or_city: yeshivaOrCity,
         interests: cleanInterests,
         consent_given: true,
-      });
+      };
+      if (hasLeaderboardFlag) {
+        gasPayload.show_in_leaderboard = body.show_in_leaderboard;
+      }
+      const gasRes = await callGasInternal(env, gasPayload);
       return apiJson({
         ok: true,
         profile: gasRes.profile,
@@ -1025,6 +1057,28 @@ async function handleApiRequest(request, url, env) {
       }, 200, allowedOrigin);
     } catch (err) {
       console.error('/api/profile GAS error:', err);
+      return apiJson({ ok: false, error: 'backend_unavailable' }, 502, allowedOrigin);
+    }
+  }
+
+  if (request.method === 'DELETE' && url.pathname === '/api/profile') {
+    const token = extractBearerToken(request);
+    const session = await verifySessionToken(token, env.TG_BOT_TOKEN);
+    if (!session) {
+      return apiJson({ ok: false, error: 'unauthorized' }, 401, allowedOrigin);
+    }
+
+    try {
+      const gasRes = await callGasInternal(env, {
+        action: 'profile_delete',
+        telegram_id: session.sub,
+      });
+      return apiJson({
+        ok: true,
+        deleted: Boolean(gasRes.deleted),
+      }, 200, allowedOrigin);
+    } catch (err) {
+      console.error('DELETE /api/profile GAS error:', err);
       return apiJson({ ok: false, error: 'backend_unavailable' }, 502, allowedOrigin);
     }
   }
