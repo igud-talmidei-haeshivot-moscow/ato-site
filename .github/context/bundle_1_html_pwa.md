@@ -1,5 +1,5 @@
 # КОНТЕКСТ 1 • HTML И PWA (АТО • תשפ״ז)
-_Автоматически собрано из ветки `main`: 2026-12-20 09:38 UTC_
+_Автоматически собрано из ветки `main`: 2026-12-20 10:05 UTC_
 
 ---
 
@@ -30,8 +30,8 @@ _Автоматически собрано из ветки `main`: 2026-12-20 09
   <meta name="twitter:description" content="Игуд Талмидей а-Ешивот Москва • Архив журналов, койвецов, новости ешивы и редакционные статьи." />
   <meta name="twitter:image" content="https://igud-talmidei-haeshivot-moscow.github.io/ato-site/logo.png" />
 
-  <link rel="icon" type="image/png" href="logo.png" />
-  <link rel="apple-touch-icon" href="logo.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png" />
+  <link rel="apple-touch-icon" sizes="192x192" href="icon-192.png" />
   <link rel="manifest" href="manifest.json" />
   <meta name="theme-color" content="#07162B" />
   <meta name="mobile-web-app-capable" content="yes" />
@@ -129,6 +129,7 @@ _Автоматически собрано из ветки `main`: 2026-12-20 09
       <div id="featuredIssueSlot"></div>
       <div id="calendarContextSlot"></div>
       <div id="dailyQuoteSlot"></div>
+      <div id="resumeNigunSlot"></div>
 
       <div class="controls">
         <nav class="main-tabs" id="mainTabs" aria-label="Разделы сайта">
@@ -235,6 +236,7 @@ _Автоматически собрано из ветки `main`: 2026-12-20 09
     </div>
   </div>
 
+  <div id="atoToast" class="ato-toast" role="status" aria-live="polite"></div>
   <button type="button" id="scrollTopBtn" class="scroll-top-btn" aria-label="Наверх" title="Наверх">↑</button>
   <script src="app.js"></script>
 </body>
@@ -258,13 +260,13 @@ _Автоматически собрано из ветки `main`: 2026-12-20 09
   "theme_color": "#07162B",
   "icons": [
     {
-      "src": "logo.png",
+      "src": "icon-192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "logo.png",
+      "src": "icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any maskable"
@@ -277,9 +279,10 @@ _Автоматически собрано из ветки `main`: 2026-12-20 09
 ## Файл: `sw.js`
 
 ```javascript
-const STATIC_CACHE = "ato-static-v1";
+const STATIC_CACHE = "ato-static-v2";
 const DATA_CACHE = "ato-data-v1";
 const AUDIO_CACHE = "ato-audio-v1";
+const MAX_AUDIO_CACHE_ITEMS = 20;
 
 const APP_SHELL = [
   "./",
@@ -287,8 +290,17 @@ const APP_SHELL = [
   "./style.css",
   "./app.js",
   "./logo.png",
+  "./icon-192.png",
+  "./icon-512.png",
   "./manifest.json"
 ];
+
+async function trimCache(cache, maxItems) {
+  const keys = await cache.keys();
+  if (keys.length <= maxItems) return;
+  const toDelete = keys.slice(0, keys.length - maxItems);
+  await Promise.all(toDelete.map((key) => cache.delete(key)));
+}
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -315,15 +327,25 @@ self.addEventListener("fetch", (event) => {
 
   const url = new URL(req.url);
 
-  // 1. Локальные MP3-файлы нигунов (Cache-First с сохранением прослушанного)
+  // 1. Локальные MP3-файлы нигунов (Cache-First с ограничением до 20 последних треков)
   if (url.origin === self.location.origin && url.pathname.includes("/audio/")) {
     event.respondWith(
       caches.open(AUDIO_CACHE).then(async (cache) => {
         const cached = await cache.match(req);
-        if (cached) return cached;
+        if (cached) {
+          const touchCopy = cached.clone();
+          event.waitUntil(
+            cache.delete(req)
+              .then(() => cache.put(req, touchCopy))
+              .then(() => trimCache(cache, MAX_AUDIO_CACHE_ITEMS))
+              .catch(() => {})
+          );
+          return cached;
+        }
         const networkRes = await fetch(req);
         if (networkRes && networkRes.status === 200) {
-          cache.put(req, networkRes.clone());
+          await cache.put(req, networkRes.clone());
+          await trimCache(cache, MAX_AUDIO_CACHE_ITEMS);
         }
         return networkRes;
       })
