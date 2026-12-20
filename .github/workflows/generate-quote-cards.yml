@@ -16,13 +16,30 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Install Chromium (Playwright cache or system)
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Chromium & Pillow
         run: |
           if ! command -v chromium >/dev/null 2>&1 && ! command -v chromium-browser >/dev/null 2>&1 && ! command -v google-chrome >/dev/null 2>&1; then
             sudo apt-get update && sudo apt-get install -y chromium
           fi
-      - name: Render PNG cards from Quotes sheet
-        run: node scripts/generate_quote_cards.js --out data/quote_cards
+          pip install --quiet pillow
+      - name: Render cards from Quotes sheet (skip existing)
+        run: node scripts/generate_quote_cards.js --out data/quote_cards --skip-existing
+      - name: Compress new PNGs to crisp 1440px q90 JPGs
+        run: |
+          python3 - <<'PY'
+          import glob, os
+          from PIL import Image
+          for p in glob.glob('data/quote_cards/*.png'):
+              im = Image.open(p).convert('RGB')
+              nw = 1440
+              nh = round(im.height * (nw / im.width))
+              im = im.resize((nw, nh), Image.LANCZOS)
+              im.save(os.path.splitext(p)[0] + '.jpg', 'JPEG', quality=90, optimize=True)
+              os.remove(p)
+          PY
       - name: Commit updated quote cards
         run: |
           if [ -n "$(git status --porcelain data/quote_cards)" ]; then

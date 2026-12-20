@@ -19,13 +19,14 @@ const DEFAULT_BASE_URL =
   'https://igud-talmidei-haeshivot-moscow.github.io/ato-site/data/quote_cards';
 
 function parseArgs(argv) {
-  const out = { csv: '', url: DEFAULT_QUOTES_CSV_URL, outDir: path.join(__dirname, '..', 'data', 'quote_cards'), limit: 0, onlyId: '', baseUrl: DEFAULT_BASE_URL };
+  const out = { csv: '', url: DEFAULT_QUOTES_CSV_URL, outDir: path.join(__dirname, '..', 'data', 'quote_cards'), limit: 0, onlyId: '', skipExisting: false, baseUrl: DEFAULT_BASE_URL };
   for (let i = 2; i < argv.length; i++) {
     if (argv[i] === '--csv') out.csv = argv[++i];
     else if (argv[i] === '--url') out.url = argv[++i];
     else if (argv[i] === '--out') out.outDir = argv[++i];
     else if (argv[i] === '--limit') out.limit = Number(argv[++i]) || 0;
     else if (argv[i] === '--only') out.onlyId = argv[++i];
+    else if (argv[i] === '--skip-existing') out.skipExisting = true;
     else if (argv[i] === '--base-url') out.baseUrl = argv[++i].replace(/\/+$/, '');
   }
   return out;
@@ -332,7 +333,20 @@ async function main() {
   for (let i = 0; i < toRender.length; i++) {
     const q = toRender[i];
     const htmlPath = path.join(tmpDir, `${q.id}.html`);
-    const outPath = path.join(args.outDir, `${q.id}.png`);
+    const outPng = path.join(args.outDir, `${q.id}.png`);
+    const outJpg = path.join(args.outDir, `${q.id}.jpg`);
+    // Пропускаем уже готовые JPG/PNG при --skip-existing
+    if (args.skipExisting && ((fs.existsSync(outJpg) && fs.statSync(outJpg).size > 10000) || (fs.existsSync(outPng) && fs.statSync(outPng).size > 10000))) {
+      manifest.push({
+        id: q.id,
+        text: q.text,
+        source: q.source,
+        article_url: q.article_url,
+        card_url: `${args.baseUrl}/${q.id}.jpg`,
+      });
+      continue;
+    }
+    const outPath = outPng;
     // Шаг 1: измеряем реальную высоту контента под конкретный текст
     fs.writeFileSync(htmlPath, buildCardHtml(q, logoDataUri, 0), 'utf8');
     const measuredH = measureCardHeight(browser, htmlPath);
@@ -354,7 +368,7 @@ async function main() {
       text: q.text,
       source: q.source,
       article_url: q.article_url,
-      card_url: `${args.baseUrl}/${q.id}.png`,
+      card_url: `${args.baseUrl}/${q.id}.jpg`,
       width: 2160,
       height: measuredH * 2,
     });

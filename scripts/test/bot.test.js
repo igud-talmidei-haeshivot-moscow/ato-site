@@ -345,7 +345,7 @@ test('v6.5 /wisdom и wisdom:next: отправляет PNG-карточку с�
   env.post(env.cb(USERS.reader, 'wisdom:next'));
   const p1 = env.calls.telegram.find(c => c.method === 'sendPhoto');
   assert.ok(p1, 'должен отправлять PNG-карточку через sendPhoto');
-  assert.match(p1.photo, /\/q_[0-9a-f]{10}\.png$/);
+  assert.match(p1.photo, /\/q_[0-9a-f]{10}\.jpg$/);
   const urlBtn1 = p1.reply_markup.inline_keyboard.flat().find(b => b.url);
   assert.ok(urlBtn1 && /^https:\/\/example\.com\/[ab]\.pdf$/.test(urlBtn1.url), 'должна быть кнопка-ссылка на статью');
   assert.ok(p1.reply_markup.inline_keyboard.flat().some(b => b.callback_data === 'wisdom:next'));

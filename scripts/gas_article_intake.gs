@@ -1610,7 +1610,7 @@ function sendWisdomCard_(cfg, chatId, replyToMessageId, userKey) {
       '@Igud_Talmidei_Haeshivot_5787',
     ].join('\n').slice(0, 1000);
 
-    const cardUrl = q.cardUrl || (cfg.quoteCardsBaseUrl ? (cfg.quoteCardsBaseUrl + '/' + q.id + '.png') : '');
+    const cardUrl = q.cardUrl || (cfg.quoteCardsBaseUrl ? (cfg.quoteCardsBaseUrl + '/' + q.id + '.jpg') : '');
     if (cardUrl) {
       const pPayload = {
         chat_id: chatId,
