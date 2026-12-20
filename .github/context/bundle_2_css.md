@@ -1,5 +1,5 @@
 # КОНТЕКСТ 2 • СТИЛИ CSS (АТО • תשפ״ז)
-_Автоматически собрано из ветки `main`: 2026-12-20 15:13 UTC_
+_Автоматически собрано из ветки `main`: 2026-12-20 15:26 UTC_
 
 ---
 
@@ -1292,15 +1292,40 @@ header {
   padding: 1.45rem 1.5rem 1.65rem;
 }
 
+.header-grid {
+  flex-wrap: nowrap;
+  gap: 1.25rem 1.75rem;
+}
+
+.brand-block {
+  flex: 1 1 0;
+  min-width: 0;
+  flex-wrap: nowrap;
+  gap: 1.25rem;
+}
+
+.brand-block > div:not(.logo-frame) {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
 .logo-frame {
   padding: 0.5rem 0.85rem;
+  flex-shrink: 0;
 }
 
 .logo-frame img {
   height: 74px;
 }
 
+.brand-eyebrow {
+  max-width: 100%;
+  flex-wrap: wrap;
+  font-size: clamp(0.72rem, 1.05vw, 0.85rem);
+}
+
 .tg-links {
+  flex: 0 0 auto;
   min-width: auto;
   align-items: flex-end;
   gap: 0.45rem;
@@ -1522,6 +1547,24 @@ header {
   }
 }
 
+@media (max-width: 860px) {
+  .header-grid {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 1.1rem;
+  }
+  .tg-links {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 0.55rem 0.9rem;
+  }
+  .tg-sub-link {
+    margin-left: auto;
+  }
+}
+
 /* Мобильная адаптация шапки и навигации */
 @media (max-width: 768px) {
   .zmanim-bar {
@@ -1541,15 +1584,30 @@ header {
     gap: 1.25rem;
   }
   .brand-block {
+    flex: 0 0 auto;
     flex-direction: column;
     align-items: center;
     text-align: center;
+  }
+  .brand-block > div:not(.logo-frame) {
+    flex: 0 0 auto;
+    width: 100%;
   }
   .brand-eyebrow {
     font-size: clamp(0.68rem, 2.8vw, 0.85rem);
     letter-spacing: 0.06em;
     gap: 0.4rem;
     white-space: nowrap;
+    justify-content: center;
+  }
+  .tg-links {
+    flex-direction: column;
+    align-items: stretch;
+    text-align: center;
+    gap: 0.55rem;
+  }
+  .tg-sub-link {
+    margin-left: 0;
   }
   .scroll-top-btn {
     width: 38px;
