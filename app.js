@@ -7,6 +7,10 @@ const NEWS_CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vTAAuPFgjW
 const QUOTES_CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vTAAuPFgjW2LESsVaPw7HYqytvR-3uGhouUlH-0jDbw6sz_UMrWhK2vWi5tBBh4Re17DeG-6mzIcQmT/pub?gid=1487106234&single=true&output=csv";
 const QUIZZES_CSV_URL = "https://docs.google.com/spreadsheets/d/1LfdjFX7AtPS-s8mzWMTcWnDHw6ABnSsO6uHakRDrdG4/gviz/tq?tqx=out:csv&sheet=Quizzes";
 const DONATION_URL = "https://t.me/ATO_Moscow";
+const AUTH_API_URL = (typeof window !== "undefined" && window.ATO_AUTH_API_URL
+  ? String(window.ATO_AUTH_API_URL)
+  : "https://ato-tg-bot.YOUR-SUBDOMAIN.workers.dev").trim().replace(/\/+$/, "");
+const TG_LOGIN_BOT_USERNAME = "TG_TOKEN_ATObot";
 // ===========================================================
 
 let allArticles = [];
@@ -3089,6 +3093,586 @@ function renderQuizzesSection(area) {
 init();
 loadMoscowZmanim();
 loadParshaQuiz();
+
+// ================= ВХОД ЧЕРЕЗ TELEGRAM, СТРИК И ПРОФИЛЬ ЧИТАТЕЛЯ =================
+const AUTH_TOKEN_STORAGE_KEY = "ato_auth_token_v1";
+const AUTH_PROFILE_STORAGE_KEY = "ato_auth_profile_v1";
+const PROFILE_ROLES = ["Ученик ешивы", "Выпускник", "Семья / друг АТО", "Гость"];
+const PROFILE_INTERESTS = ["хасидус", "история", "нигуним", "тесты", "новости"];
+
+const authState = {
+  token: "",
+  profile: null,
+  needsProfile: false,
+  editOpen: false,
+  error: "",
+  saving: false,
+};
+
+function getAuthApiUrl() {
+  const override = (typeof window !== "undefined" && window.ATO_AUTH_API_URL)
+    ? String(window.ATO_AUTH_API_URL).trim().replace(/\/+$/, "")
+    : "";
+  return override || AUTH_API_URL;
+}
+
+function isAuthApiConfigured() {
+  const url = getAuthApiUrl();
+  return Boolean(url && !url.includes("YOUR-SUBDOMAIN"));
+}
+
+function loadStoredAuth() {
+  try {
+    authState.token = (localStorage.getItem(AUTH_TOKEN_STORAGE_KEY) || "").trim();
+  } catch (_) {
+    authState.token = "";
+  }
+  const savedProfile = readJsonStorage(AUTH_PROFILE_STORAGE_KEY, null);
+  authState.profile = savedProfile && typeof savedProfile === "object" ? savedProfile : null;
+  if (authState.profile) {
+    authState.needsProfile = !authState.profile.display_name || !authState.profile.role_status || !authState.profile.consent_given;
+  }
+}
+
+function saveStoredAuth(token, profile, needsProfile) {
+  authState.token = token || "";
+  authState.profile = profile || null;
+  authState.needsProfile = Boolean(needsProfile);
+  try {
+    if (authState.token) {
+      localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, authState.token);
+    } else {
+      localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+    }
+  } catch (_) {}
+  if (authState.profile) {
+    writeJsonStorage(AUTH_PROFILE_STORAGE_KEY, authState.profile);
+  } else {
+    try { localStorage.removeItem(AUTH_PROFILE_STORAGE_KEY); } catch (_) {}
+  }
+}
+
+function clearStoredAuth() {
+  authState.token = "";
+  authState.profile = null;
+  authState.needsProfile = false;
+  authState.editOpen = false;
+  authState.error = "";
+  try {
+    localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+    localStorage.removeItem(AUTH_PROFILE_STORAGE_KEY);
+  } catch (_) {}
+}
+
+function pluralizeDays(n) {
+  const num = Math.abs(Number(n) || 0);
+  const mod10 = num % 10;
+  const mod100 = num % 100;
+  if (mod10 === 1 && mod100 !== 11) return "день";
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return "дня";
+  return "дней";
+}
+
+function getDisplayUserName(profile) {
+  if (!profile) return "Читатель";
+  return profile.display_name || profile.first_name || (profile.username ? `@${profile.username}` : "Читатель");
+}
+
+function renderAuthHeader() {
+  const slot = document.getElementById("authHeaderSlot");
+  if (!slot) return;
+  slot.innerHTML = "";
+
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.id = "authHeaderBtn";
+
+  if (authState.token && authState.profile) {
+    const streak = Math.max(1, Number(authState.profile.streak_days || 1));
+    btn.className = "auth-user-chip";
+    btn.title = "Открыть профиль и серию дней";
+    btn.setAttribute("aria-label", `Профиль: ${getDisplayUserName(authState.profile)}, серия ${streak} дн.`);
+
+    const streakSpan = document.createElement("span");
+    streakSpan.className = "auth-streak-badge";
+    streakSpan.textContent = `🔥 ${streak} дн.`;
+
+    const nameSpan = document.createElement("span");
+    nameSpan.className = "auth-chip-name";
+    nameSpan.textContent = getDisplayUserName(authState.profile);
+
+    btn.append(streakSpan, nameSpan);
+  } else {
+    btn.className = "auth-login-chip";
+    btn.textContent = "Войти";
+    btn.title = "Войти через Telegram";
+    btn.setAttribute("aria-label", "Войти через Telegram");
+  }
+
+  btn.onclick = () => openAuthModal();
+  slot.appendChild(btn);
+}
+
+function mountTelegramLoginWidget(container) {
+  if (!container) return;
+  container.innerHTML = "";
+  const script = document.createElement("script");
+  script.async = true;
+  script.src = "https://telegram.org/js/telegram-widget.js?22";
+  script.setAttribute("data-telegram-login", TG_LOGIN_BOT_USERNAME);
+  script.setAttribute("data-size", "large");
+  script.setAttribute("data-radius", "10");
+  script.setAttribute("data-onauth", "onTelegramAuth(user)");
+  script.setAttribute("data-request-access", "write");
+  script.onerror = () => {
+    const fallback = document.createElement("p");
+    fallback.className = "auth-widget-note";
+    fallback.textContent = "Виджет Telegram не загрузился (проверьте интернет или откройте сайт по HTTPS на домене проекта).";
+    container.appendChild(fallback);
+  };
+  container.appendChild(script);
+}
+
+function renderAuthModalContent() {
+  const modal = document.getElementById("authModal");
+  const titleEl = document.getElementById("authModalTitle");
+  const bodyEl = document.getElementById("authModalBody");
+  if (!modal || !titleEl || !bodyEl) return;
+
+  bodyEl.innerHTML = "";
+
+  if (!authState.token || !authState.profile) {
+    titleEl.textContent = "Вход через Telegram";
+
+    const lead = document.createElement("p");
+    lead.className = "auth-lead";
+    lead.textContent = "Войдите в один клик через официальный виджет Telegram — без паролей и отдельных регистраций. Вход сохраняет вашу серию дней подряд, профиль читателя АТО и учёт для будущего рейтинга.";
+    bodyEl.appendChild(lead);
+
+    const benefits = document.createElement("ul");
+    benefits.className = "auth-benefits";
+    [
+      "🔥 Счётчик дней подряд и личный рекорд посещений",
+      "👤 Короткий профиль (имя, статус, ешива/город и интересы)",
+      "🏆 Участие в будущем рейтинге читателей АТО",
+    ].forEach((txt) => {
+      const li = document.createElement("li");
+      li.textContent = txt;
+      benefits.appendChild(li);
+    });
+    bodyEl.appendChild(benefits);
+
+    if (authState.error) {
+      const errBox = document.createElement("div");
+      errBox.className = "auth-error-box";
+      errBox.textContent = authState.error;
+      bodyEl.appendChild(errBox);
+    }
+
+    const widgetBox = document.createElement("div");
+    widgetBox.className = "tg-widget-wrap";
+    widgetBox.id = "tgLoginWidgetSlot";
+    bodyEl.appendChild(widgetBox);
+    mountTelegramLoginWidget(widgetBox);
+
+    if (!isAuthApiConfigured()) {
+      const cfgHint = document.createElement("p");
+      cfgHint.className = "auth-api-hint";
+      cfgHint.textContent = "Примечание: адрес API (ATO_AUTH_API_URL) ещё не задан для этого окружения.";
+      bodyEl.appendChild(cfgHint);
+    }
+
+    const honestNote = document.createElement("p");
+    honestNote.className = "auth-honest-note";
+    honestNote.textContent = "Все статьи, выпуски, нигуним и тесты можно читать и проходить свободно без входа.";
+    bodyEl.appendChild(honestNote);
+    return;
+  }
+
+  const p = authState.profile;
+  const isComplete = Boolean(p.display_name && p.role_status && p.consent_given);
+  titleEl.textContent = "Профиль читателя АТО";
+
+  const statsGrid = document.createElement("div");
+  statsGrid.className = "auth-stats-grid";
+  const streak = Math.max(1, Number(p.streak_days || 1));
+  const best = Math.max(streak, Number(p.best_streak || 1));
+  const visits = Math.max(1, Number(p.total_visits || 1));
+
+  [
+    { label: "Текущий стрик", value: `🔥 ${streak} ${pluralizeDays(streak)} подряд` },
+    { label: "Лучший стрик", value: `🏆 ${best} ${pluralizeDays(best)}` },
+    { label: "Всего визитов", value: String(visits) },
+    { label: "Профиль", value: isComplete ? "Заполнен ✓" : "Не заполнен" },
+  ].forEach((stat) => {
+    const tile = document.createElement("div");
+    tile.className = "auth-stat-tile";
+    const lbl = document.createElement("div");
+    lbl.className = "auth-stat-label";
+    lbl.textContent = stat.label;
+    const val = document.createElement("div");
+    val.className = "auth-stat-value";
+    val.textContent = stat.value;
+    tile.append(lbl, val);
+    statsGrid.appendChild(tile);
+  });
+  bodyEl.appendChild(statsGrid);
+
+  if (authState.error) {
+    const errBox = document.createElement("div");
+    errBox.className = "auth-error-box";
+    errBox.textContent = authState.error;
+    bodyEl.appendChild(errBox);
+  }
+
+  const shouldShowForm = !isComplete || authState.editOpen;
+
+  if (!shouldShowForm) {
+    const summary = document.createElement("div");
+    summary.className = "auth-profile-summary";
+
+    const addLine = (lbl, val) => {
+      const row = document.createElement("div");
+      row.className = "auth-summary-row";
+      const k = document.createElement("span");
+      k.className = "auth-summary-key";
+      k.textContent = lbl;
+      const v = document.createElement("span");
+      v.className = "auth-summary-val";
+      v.textContent = val || "—";
+      row.append(k, v);
+      summary.appendChild(row);
+    };
+
+    addLine("Имя / ник:", p.display_name || p.first_name);
+    addLine("Статус:", p.role_status);
+    addLine("Ешива / город:", p.yeshiva_or_city);
+    addLine("Интересы:", Array.isArray(p.interests) && p.interests.length ? p.interests.join(", ") : "—");
+    bodyEl.appendChild(summary);
+
+    const actions = document.createElement("div");
+    actions.className = "auth-actions-row";
+
+    const editBtn = document.createElement("button");
+    editBtn.type = "button";
+    editBtn.className = "quote-btn primary";
+    editBtn.textContent = "Редактировать профиль";
+    editBtn.onclick = () => {
+      authState.editOpen = true;
+      authState.error = "";
+      renderAuthModalContent();
+    };
+
+    const logoutBtn = document.createElement("button");
+    logoutBtn.type = "button";
+    logoutBtn.className = "quote-btn auth-logout-btn";
+    logoutBtn.textContent = "Выйти";
+    logoutBtn.onclick = () => {
+      clearStoredAuth();
+      renderAuthHeader();
+      renderAuthModalContent();
+      showAtoToast("Вы вышли из профиля");
+    };
+
+    actions.append(editBtn, logoutBtn);
+    bodyEl.appendChild(actions);
+    return;
+  }
+
+  const form = document.createElement("form");
+  form.className = "auth-profile-form";
+
+  const formTitle = document.createElement("div");
+  formTitle.className = "auth-form-heading";
+  formTitle.textContent = isComplete ? "Редактирование профиля" : "Заполните короткий профиль (1 минута)";
+  form.appendChild(formTitle);
+
+  // 1. Имя / ник
+  const nameGroup = document.createElement("label");
+  nameGroup.className = "auth-field";
+  const nameLbl = document.createElement("span");
+  nameLbl.className = "auth-field-label";
+  nameLbl.textContent = "Имя или ник *";
+  const nameInput = document.createElement("input");
+  nameInput.type = "text";
+  nameInput.required = true;
+  nameInput.maxLength = 60;
+  nameInput.className = "auth-input";
+  nameInput.placeholder = "Например: Менахем М.";
+  nameInput.value = p.display_name || p.first_name || "";
+  nameGroup.append(nameLbl, nameInput);
+  form.appendChild(nameGroup);
+
+  // 2. Статус
+  const roleGroup = document.createElement("label");
+  roleGroup.className = "auth-field";
+  const roleLbl = document.createElement("span");
+  roleLbl.className = "auth-field-label";
+  roleLbl.textContent = "Статус *";
+  const roleSelect = document.createElement("select");
+  roleSelect.required = true;
+  roleSelect.className = "auth-input";
+  const emptyOpt = document.createElement("option");
+  emptyOpt.value = "";
+  emptyOpt.textContent = "Выберите статус...";
+  roleSelect.appendChild(emptyOpt);
+  PROFILE_ROLES.forEach((r) => {
+    const opt = document.createElement("option");
+    opt.value = r;
+    opt.textContent = r;
+    if (p.role_status === r) opt.selected = true;
+    roleSelect.appendChild(opt);
+  });
+  roleGroup.append(roleLbl, roleSelect);
+  form.appendChild(roleGroup);
+
+  // 3. Ешива или город
+  const placeGroup = document.createElement("label");
+  placeGroup.className = "auth-field";
+  const placeLbl = document.createElement("span");
+  placeLbl.className = "auth-field-label";
+  placeLbl.textContent = "Ешива или город";
+  const placeInput = document.createElement("input");
+  placeInput.type = "text";
+  placeInput.maxLength = 80;
+  placeInput.className = "auth-input";
+  placeInput.placeholder = "Например: Томхей Тмимим Москва";
+  placeInput.value = p.yeshiva_or_city || "";
+  placeGroup.append(placeLbl, placeInput);
+  form.appendChild(placeGroup);
+
+  // 4. Интересы
+  const intGroup = document.createElement("div");
+  intGroup.className = "auth-field";
+  const intLbl = document.createElement("span");
+  intLbl.className = "auth-field-label";
+  intLbl.textContent = "Интересы";
+  const intGrid = document.createElement("div");
+  intGrid.className = "auth-interests-grid";
+  const existingInterests = new Set(Array.isArray(p.interests) ? p.interests.map(x => String(x).toLowerCase()) : []);
+
+  PROFILE_INTERESTS.forEach((tag) => {
+    const chip = document.createElement("label");
+    chip.className = "auth-interest-chip";
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.value = tag;
+    cb.checked = existingInterests.has(tag);
+    const txt = document.createElement("span");
+    txt.textContent = tag;
+    chip.append(cb, txt);
+    intGrid.appendChild(chip);
+  });
+  intGroup.append(intLbl, intGrid);
+  form.appendChild(intGroup);
+
+  // 5. Согласие
+  const consentLabel = document.createElement("label");
+  consentLabel.className = "auth-consent-row";
+  const consentCb = document.createElement("input");
+  consentCb.type = "checkbox";
+  consentCb.required = true;
+  consentCb.checked = Boolean(p.consent_given);
+  const consentText = document.createElement("span");
+  consentText.textContent = "Согласен на сохранение данных профиля для статистики читателей сообщества АТО";
+  consentLabel.append(consentCb, consentText);
+  form.appendChild(consentLabel);
+
+  const formActions = document.createElement("div");
+  formActions.className = "auth-actions-row";
+
+  const saveBtn = document.createElement("button");
+  saveBtn.type = "submit";
+  saveBtn.className = "quote-btn primary";
+  saveBtn.disabled = authState.saving;
+  saveBtn.textContent = authState.saving ? "Сохранение..." : "Сохранить профиль";
+
+  const logoutBtn = document.createElement("button");
+  logoutBtn.type = "button";
+  logoutBtn.className = "quote-btn auth-logout-btn";
+  logoutBtn.textContent = "Выйти";
+  logoutBtn.onclick = () => {
+    clearStoredAuth();
+    renderAuthHeader();
+    renderAuthModalContent();
+    showAtoToast("Вы вышли из профиля");
+  };
+
+  formActions.append(saveBtn);
+  if (isComplete) {
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "quote-btn";
+    cancelBtn.textContent = "Отмена";
+    cancelBtn.onclick = () => {
+      authState.editOpen = false;
+      authState.error = "";
+      renderAuthModalContent();
+    };
+    formActions.appendChild(cancelBtn);
+  }
+  formActions.appendChild(logoutBtn);
+  form.appendChild(formActions);
+
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    if (!isAuthApiConfigured()) {
+      authState.error = "Адрес API авторизации (ATO_AUTH_API_URL) ещё не настроен.";
+      renderAuthModalContent();
+      return;
+    }
+
+    const displayName = nameInput.value.trim();
+    const roleStatus = roleSelect.value.trim();
+    const yeshivaOrCity = placeInput.value.trim();
+    const interests = [...intGrid.querySelectorAll('input[type="checkbox"]:checked')].map(el => el.value);
+    const consentGiven = consentCb.checked;
+
+    if (!displayName || !roleStatus || !consentGiven) {
+      authState.error = "Укажите имя, статус и подтвердите согласие на сохранение профиля.";
+      renderAuthModalContent();
+      return;
+    }
+
+    authState.saving = true;
+    authState.error = "";
+    renderAuthModalContent();
+
+    try {
+      const resp = await fetch(`${getAuthApiUrl()}/api/profile`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${authState.token}`,
+        },
+        body: JSON.stringify({
+          display_name: displayName,
+          role_status: roleStatus,
+          yeshiva_or_city: yeshivaOrCity,
+          interests,
+          consent_given: consentGiven,
+        }),
+      });
+      const data = await resp.json().catch(() => null);
+      if (resp.status === 401) {
+        clearStoredAuth();
+        renderAuthHeader();
+        authState.error = "Сессия истекла. Пожалуйста, войдите снова.";
+        return;
+      }
+      if (!resp.ok || !data || !data.ok) {
+        authState.error = "Не удалось сохранить профиль. Попробуйте чуть позже.";
+        return;
+      }
+      saveStoredAuth(authState.token, data.profile, data.needs_profile);
+      authState.editOpen = false;
+      renderAuthHeader();
+      showAtoToast("Профиль сохранён ✓");
+    } catch (_) {
+      authState.error = "Сервис профиля временно недоступен. Чтение сайта работает в обычном режиме.";
+    } finally {
+      authState.saving = false;
+      renderAuthModalContent();
+    }
+  };
+
+  bodyEl.appendChild(form);
+}
+
+function openAuthModal() {
+  const modal = document.getElementById("authModal");
+  if (!modal) return;
+  authState.error = "";
+  renderAuthModalContent();
+  modal.classList.add("open");
+  document.body.style.overflow = "hidden";
+}
+
+function closeAuthModal() {
+  const modal = document.getElementById("authModal");
+  if (!modal) return;
+  modal.classList.remove("open");
+  document.body.style.overflow = "";
+}
+
+window.onTelegramAuth = async function onTelegramAuth(tgUser) {
+  if (!tgUser || typeof tgUser !== "object") return;
+  if (!isAuthApiConfigured()) {
+    authState.error = "Адрес API авторизации (ATO_AUTH_API_URL) ещё не настроен.";
+    renderAuthModalContent();
+    return;
+  }
+
+  authState.error = "";
+  try {
+    const resp = await fetch(`${getAuthApiUrl()}/api/auth/telegram`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(tgUser),
+    });
+    const data = await resp.json().catch(() => null);
+    if (!resp.ok || !data || !data.ok || !data.token) {
+      authState.error = "Не удалось подтвердить вход через Telegram. Попробуйте ещё раз.";
+      renderAuthModalContent();
+      return;
+    }
+
+    saveStoredAuth(data.token, data.profile, data.needs_profile);
+    authState.editOpen = Boolean(data.needs_profile);
+    renderAuthHeader();
+    renderAuthModalContent();
+    const streak = Math.max(1, Number(data.profile?.streak_days || 1));
+    showAtoToast(`Вход выполнен! Серия: ${streak} ${pluralizeDays(streak)} 🔥`);
+  } catch (_) {
+    authState.error = "Не удалось связаться с сервером авторизации. Попробуйте позже.";
+    renderAuthModalContent();
+  }
+};
+
+async function syncAuthSessionOnLoad() {
+  if (!authState.token || !isAuthApiConfigured()) return;
+  try {
+    const resp = await fetch(`${getAuthApiUrl()}/api/me`, {
+      method: "GET",
+      headers: { "Authorization": `Bearer ${authState.token}` },
+    });
+    if (resp.status === 401) {
+      clearStoredAuth();
+      renderAuthHeader();
+      return;
+    }
+    if (!resp.ok) return;
+    const data = await resp.json().catch(() => null);
+    if (data && data.ok && data.profile) {
+      saveStoredAuth(authState.token, data.profile, data.needs_profile);
+      renderAuthHeader();
+    }
+  } catch (_) {
+    // Сетевые сбои при проверке сессии не должны мешать чтению статей и нигунов
+  }
+}
+
+(function initAuthUi() {
+  loadStoredAuth();
+  renderAuthHeader();
+
+  const modal = document.getElementById("authModal");
+  const closeBtn = document.getElementById("authCloseBtn");
+  if (closeBtn) closeBtn.addEventListener("click", closeAuthModal);
+  if (modal) {
+    modal.addEventListener("click", (e) => {
+      if (e.target === modal) closeAuthModal();
+    });
+  }
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && modal && modal.classList.contains("open")) {
+      closeAuthModal();
+    }
+  });
+
+  syncAuthSessionOnLoad();
+})();
+// ================================================================================
 const scrollTopBtn = document.getElementById("scrollTopBtn");
 if (scrollTopBtn) {
   window.addEventListener("scroll", () => {
