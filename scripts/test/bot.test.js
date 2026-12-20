@@ -24,9 +24,9 @@ function setup(extra = {}) {
 }
 
 // ---------------------------------------------------------------- 1. Синтаксис и защита харнеса
-test('GAS-файл загружается, версия v6.4', () => {
+test('GAS-файл загружается, версия v6.5', () => {
   const env = setup();
-  assert.equal(env.consts.APP_VERSION, 'v6.4');
+  assert.equal(env.consts.APP_VERSION, 'v6.5');
 });
 
 test('харнес блокирует боевые ID (защита от случайной записи в прод)', () => {
@@ -78,10 +78,10 @@ test('BUG: normalizeRole_("reader"/"viewer"/опечатка) даёт author (�
 });
 
 // ---------------------------------------------------------------- 3. Матрица прав
-const CMDS = ['/start', '/help', '/status', '/queue', '/plan', '/digest', '/checklist', '/article', '/post', '/newtask', '/apply_fixes', '/proofread', '/allow', '/photos', '/done'];
+const CMDS = ['/start', '/help', '/status', '/queue', '/plan', '/digest', '/checklist', '/article', '/post', '/newtask', '/apply_fixes', '/proofread', '/questions', '/release_notify', '/stats', '/allow', '/photos', '/done'];
 const ALLOWED = {
   admin: new Set(CMDS),
-  editor: new Set(['/start', '/help', '/status', '/queue', '/plan', '/digest', '/checklist', '/article', '/newtask', '/apply_fixes', '/proofread', '/photos', '/done']),
+  editor: new Set(['/start', '/help', '/status', '/queue', '/plan', '/digest', '/checklist', '/article', '/newtask', '/apply_fixes', '/proofread', '/questions', '/photos', '/done']),
   author: new Set(['/start', '/help', '/status', '/article', '/photos', '/done']),
   smm: new Set(['/start', '/help', '/status', '/post']),
 };
@@ -311,4 +311,190 @@ test('BUG: роль "reader" в листе Bot_Allowed_Users превращае�
   env.seedAllowlist([{ id: 6006, username: 'tr', name: 'Читатель', role: 'reader' }]);
   env.post(env.msg({ id: 6006, username: 'tr' }, '/article'));
   assert.match(env.lastText(), /бот сообщества АТО|Нет доступа/);
+});
+
+// ---------------------------------------------------------------- 7. Новые фичи v6.5
+test('v6.5 reader: строго 2 кнопки и отказ на все новые колбэки и команды', () => {
+  const env = setup();
+  env.spreadsheets.TEST_ARCHIVE.addSheet('Reader_Questions', [
+    ['дата', 'текст', 'статус'],
+    ['2026-12-20', 'Секретный вопрос?', 'Новый'],
+  ]);
+  env.post(env.msg(USERS.reader, '/start'));
+  const kb = env.sent()[env.sent().length - 1].reply_markup.inline_keyboard;
+  assert.equal(kb.flat().length, 2, 'у reader должно быть ровно 2 кнопки');
+
+  for (const data of ['q:page:0', 'q:take:2', 'q:arch:2', 'q:fwd:2', 'rn:send:x', 'rn:cancel', 'rdy:ask:TEST_1', 'rdy:go:TEST_1', 'menu:questions', 'menu:release_notify', 'menu:stats']) {
+    env.resetCalls();
+    env.post(env.cb(USERS.reader, data));
+    assert.ok(env.calls.telegram.some(c => c.method === 'answerCallbackQuery' && /только для редакции/i.test(c.text || '')), data);
+  }
+  assert.equal(env.spreadsheets.TEST_ARCHIVE.sheets['Reader_Questions'].rows[1][2], 'Новый');
+});
+
+test('v6.5 /questions: лента с пагинацией, взять в номер, в архив, пересылка', () => {
+  const env = setup();
+  env.spreadsheets.TEST_ARCHIVE.addSheet('Reader_Questions', [
+    ['дата', 'текст', 'статус'],
+    ['2026-12-18', 'Вопрос 1', 'Новый'],
+    ['2026-12-19', 'Вопрос 2', 'Новый'],
+    ['2026-12-20', 'Вопрос 3', 'Новый'],
+    ['2026-12-17', 'Старый', 'В архиве'],
+  ]);
+  // author не имеет доступа
+  env.post(env.msg(USERS.author, '/questions'));
+  assert.match(env.lastText(), /Нет доступа/);
+  env.resetCalls();
+  env.post(env.cb(USERS.author, 'q:take:2'));
+  assert.ok(env.calls.telegram.some(c => c.method === 'answerCallbackQuery' && /Нет доступа/.test(c.text || '')));
+  assert.equal(env.spreadsheets.TEST_ARCHIVE.sheets['Reader_Questions'].rows[1][2], 'Новый');
+
+  // editor видит первые 2 свежих вопроса и кнопку «Ещё»
+  env.resetCalls();
+  env.post(env.msg(USERS.editor, '/questions'));
+  const texts = env.sent().map(m => m.text).join('\n');
+  assert.match(texts, /Вопрос 3/);
+  assert.match(texts, /Вопрос 2/);
+  assert.ok(!texts.includes('Вопрос 1'));
+  assert.ok(!texts.includes('Старый'));
+  assert.ok(env.sent().some(m => m.reply_markup && JSON.stringify(m.reply_markup).includes('q:page:2')));
+
+  // Взять в номер / архив / пересылка
+  env.post(env.cb(USERS.editor, 'q:take:4'));
+  assert.equal(env.spreadsheets.TEST_ARCHIVE.sheets['Reader_Questions'].rows[3][2], 'Взят в номер');
+  env.post(env.cb(USERS.editor, 'q:arch:2'));
+  assert.equal(env.spreadsheets.TEST_ARCHIVE.sheets['Reader_Questions'].rows[1][2], 'В архиве');
+  env.resetCalls();
+  env.post(env.cb(USERS.editor, 'q:fwdto:3:' + USERS.author.id));
+  assert.ok(env.sent().some(m => String(m.chat_id) === String(USERS.author.id) && m.text.includes('Вопрос 2')));
+  assert.match(env.spreadsheets.TEST_ARCHIVE.sheets['Reader_Questions'].rows[2][2], /Переслан/);
+});
+
+test('v6.5 /release_notify: только admin, превью, антидубль, тест-режим и отписка при 403', () => {
+  const env = setup();
+  env.spreadsheets.TEST_ARCHIVE.addSheet('Release_Subscribers', [
+    ['user_id', 'subscribed', 'updated_at'],
+    ['7001', 'TRUE', '2026-12-01'],
+    ['7002', 'TRUE', '2026-12-01'],
+  ]);
+  // editor отказ
+  env.post(env.msg(USERS.editor, '/release_notify'));
+  assert.match(env.lastText(), /Нет доступа/);
+
+  // admin мастер 2 шага + тест-режим (шлёт ТОЛЬКО OWNER_USER_ID)
+  env.resetCalls();
+  env.props.TEST_MODE = 'TRUE';
+  env.post(env.msg(USERS.admin, '/release_notify'));
+  env.post(env.msg(USERS.admin, 'Вышел номер за Тевет! https://example.com'));
+  assert.match(env.lastText(), /Превью/);
+  const sendBtn = env.sent()[env.sent().length - 1].reply_markup.inline_keyboard[0][0].callback_data;
+  assert.match(sendBtn, /^rn:send:/);
+  env.resetCalls();
+  env.post(env.cb(USERS.admin, sendBtn));
+  const recipients = env.sent().filter(m => !/Рассылка завершена/.test(m.text)).map(m => String(m.chat_id));
+  assert.deepEqual(recipients, [String(USERS.admin.id)]);
+  assert.match(env.lastText(), /Доставлено: 1, ошибок\/отписок: 0/);
+
+  // повторный запуск того же текста/nonce блокируется антидублем
+  env.resetCalls();
+  env.post(env.cb(USERS.admin, sendBtn));
+  assert.match(env.lastText(), /не найден|уже отправлен|антидубль/);
+});
+
+test('v6.5 /release_notify: prod-режим отписывает при 403 и не падает', () => {
+  const env = setup({ props: { GITHUB_REPOSITORY: 'prod/repo', TEST_MODE: 'FALSE' } });
+  env.spreadsheets.TEST_ARCHIVE.addSheet('Release_Subscribers', [
+    ['user_id', 'subscribed', 'updated_at'],
+    ['7001', 'TRUE', '2026-12-01'],
+    ['7002', 'TRUE', '2026-12-01'],
+  ]);
+  const realFetch = env.ctx.UrlFetchApp.fetch;
+  env.ctx.UrlFetchApp.fetch = (url, opts) => {
+    const body = opts && opts.payload ? JSON.parse(opts.payload) : {};
+    if (String(url).endsWith('/sendMessage') && String(body.chat_id) === '7002') {
+      return { getResponseCode: () => 403, getContentText: () => JSON.stringify({ ok: false, error_code: 403, description: 'Forbidden: bot was blocked by the user' }) };
+    }
+    return realFetch(url, opts);
+  };
+  env.post(env.msg(USERS.admin, '/release_notify'));
+  env.post(env.msg(USERS.admin, 'Новый номер уже доступен! https://example.com/issue'));
+  const sendBtn = env.sent()[env.sent().length - 1].reply_markup.inline_keyboard[0][0].callback_data;
+  env.resetCalls();
+  env.post(env.cb(USERS.admin, sendBtn));
+  assert.match(env.lastText(), /Доставлено: 1, ошибок\/отписок: 1/);
+  const rows = env.spreadsheets.TEST_ARCHIVE.sheets['Release_Subscribers'].rows;
+  assert.equal(rows[1][1], 'TRUE');
+  assert.equal(rows[2][1], 'FALSE');
+});
+
+test('v6.5 Готово к сборке (Льву): кнопка после /apply_fixes, подтверждение, перенос в TEST_готово, статус и ЛС дизайнеру', () => {
+  const env = setup({ props: { DESIGNER_USER_ID: '9999' } });
+  env.folder('TEST_READY');
+  const { file } = env.addDoc('TEST_PROOFREAD', '20 тевета рамбам', 'Текст (а → б).');
+  env.post(env.msg(USERS.editor, '/apply_fixes'));
+  const kbJson = JSON.stringify(env.sent()[env.sent().length - 1].reply_markup);
+  assert.match(kbJson, new RegExp('rdy:ask:' + file.id));
+
+  // author не может перенести
+  env.resetCalls();
+  env.post(env.cb(USERS.author, 'rdy:go:' + file.id));
+  assert.equal(env.folders.TEST_READY.files.length, 0);
+
+  // подтверждение -> перенос
+  env.post(env.cb(USERS.editor, 'rdy:ask:' + file.id));
+  assert.equal(env.folders.TEST_READY.files.length, 0); // ещё не перенесено
+  assert.match(env.lastText(), /Подтвер|Перенести/);
+  env.resetCalls();
+  env.post(env.cb(USERS.editor, 'rdy:go:' + file.id));
+  assert.equal(env.folders.TEST_READY.files.length, 1);
+  assert.equal(env.spreadsheets.TEST_JOURNAL.sheets['Редакционный журнал - Тевет'].rows[5][6], 'Готово');
+  assert.ok(env.sent().some(m => String(m.chat_id) === '9999' && m.text.includes('готов к сборке')));
+});
+
+test('v6.5 voice: без GEMINI_API_KEY не падает; с ключом создаёт Google Doc в TEST_спарк', () => {
+  const env = setup();
+  env.folder('TEST_SPARK');
+  // reader заблокирован
+  env.post(env.voice(USERS.reader));
+  assert.match(env.lastText(), /бот сообщества АТО/);
+  assert.equal(env.folders.TEST_SPARK.created.length, 0);
+
+  // без GEMINI_API_KEY
+  env.resetCalls();
+  env.post(env.voice(USERS.author));
+  assert.match(env.lastText(), /GEMINI_API_KEY/);
+
+  // с GEMINI_API_KEY
+  env.props.GEMINI_API_KEY = 'TEST_KEY';
+  env.resetCalls();
+  env.post(env.voice(USERS.author));
+  assert.equal(env.calls.gemini.length, 1);
+  assert.ok(env.folders.TEST_SPARK.files.some(f => f.mime === 'application/vnd.google-apps.document'));
+  assert.match(env.lastText(), /Черновик \(Google Doc\)/);
+  assert.match(env.lastText(), /Отрывок:/);
+});
+
+test('v6.5 /stats: только admin, без raw telegram_id, скрывает show_in_leaderboard=FALSE', () => {
+  const env = setup();
+  const today = new Date().toISOString().slice(0, 10);
+  env.spreadsheets.TEST_ARCHIVE.addSheet('Users', [
+    ['telegram_id', 'username', 'first_name', 'display_name', 'role_status', 'yeshiva_or_city', 'interests', 'streak_days', 'best_streak', 'last_visit_date', 'total_visits', 'created_at', 'updated_at', 'consent_given', 'show_in_leaderboard'],
+    ['111111111', 'u1', 'Авраам', 'Авраам М.', 'Ученик ешивы', 'Москва', 'хасидус, тесты', 10, 10, today, 5, '', '', 'TRUE', 'TRUE'],
+    ['222222222', 'u2', 'Скрытый', 'Тайный Юзер', 'Гость', 'Москва', 'хасидус', 99, 99, today, 20, '', '', 'TRUE', 'FALSE'],
+    ['333333333', 'u3', 'Ицхак', 'Ицхак', 'Выпускник', 'СПб', 'нигуним', 4, 8, '2025-01-01', 2, '', '', 'TRUE', 'TRUE'],
+  ]);
+  env.post(env.msg(USERS.editor, '/stats'));
+  assert.match(env.lastText(), /Нет доступа/);
+
+  env.resetCalls();
+  env.post(env.msg(USERS.admin, '/stats'));
+  const t = env.lastText();
+  assert.match(t, /Всего зарегистрировано: 3/);
+  assert.match(t, /Активных за 7 дней: 2/);
+  assert.match(t, /Ученик ешивы: 1/);
+  assert.match(t, /Москва — 2/);
+  assert.match(t, /хасидус — 2/);
+  assert.match(t, /Авраам М\. — 10/);
+  assert.ok(!t.includes('Тайный Юзер'), 'пользователь с show_in_leaderboard=FALSE не должен быть в топе');
+  assert.ok(!t.includes('111111111') && !t.includes('222222222') && !t.includes('333333333'), 'raw telegram_id не должен попадать в отчёт');
 });

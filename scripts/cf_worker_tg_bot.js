@@ -49,6 +49,9 @@ function isReadOnlyCommand(cmd) {
 function isMutatingCallback(data) {
   return (
     data.startsWith('mv:') ||
+    data.startsWith('rdy:') ||
+    data.startsWith('q:') ||
+    data.startsWith('rn:') ||
     data.startsWith('plan:set:') ||
     data === 'art:save' ||
     data.startsWith('nt:') ||
@@ -56,6 +59,7 @@ function isMutatingCallback(data) {
     data.startsWith('task:ack:') ||
     data === 'menu:apply_fixes' ||
     data === 'menu:proofread' ||
+    data === 'menu:release_notify' ||
     data === 'reader:sub'
   );
 }
@@ -69,6 +73,9 @@ const BTN_POST = '📣 Сделать пост';
 const BTN_QUEUE = '📂 Что в работе';
 const BTN_PLAN = '📊 План выпуска';
 const BTN_DIGEST = '⏰ Дедлайны';
+const BTN_QUESTIONS = '❓ Вопросы';
+const BTN_RELEASE_NOTIFY = '🔔 Рассылка выпуска';
+const BTN_STATS = '📈 Статистика сайта';
 const BTN_ALLOW_HELP = '👥 Добавить доступ';
 const BTN_STATUS = 'ℹ️ Статус';
 const BTN_HELP = '❓ Как пользоваться';
@@ -232,9 +239,12 @@ function buildMenuKeyboard(role) {
         ],
         [
           { text: BTN_DIGEST, callback_data: 'menu:digest' },
-          { text: BTN_STATUS, callback_data: 'menu:status' },
+          { text: BTN_QUESTIONS, callback_data: 'menu:questions' },
         ],
-        [{ text: BTN_HELP, callback_data: 'menu:help' }],
+        [
+          { text: BTN_STATUS, callback_data: 'menu:status' },
+          { text: BTN_HELP, callback_data: 'menu:help' },
+        ],
       ],
     };
   }
@@ -253,10 +263,17 @@ function buildMenuKeyboard(role) {
         { text: BTN_DIGEST, callback_data: 'menu:digest' },
       ],
       [
-        { text: BTN_ALLOW_HELP, callback_data: 'menu:allow_help' },
-        { text: BTN_STATUS, callback_data: 'menu:status' },
+        { text: BTN_QUESTIONS, callback_data: 'menu:questions' },
+        { text: BTN_STATS, callback_data: 'menu:stats' },
       ],
-      [{ text: BTN_HELP, callback_data: 'menu:help' }],
+      [
+        { text: BTN_RELEASE_NOTIFY, callback_data: 'menu:release_notify' },
+        { text: BTN_ALLOW_HELP, callback_data: 'menu:allow_help' },
+      ],
+      [
+        { text: BTN_STATUS, callback_data: 'menu:status' },
+        { text: BTN_HELP, callback_data: 'menu:help' },
+      ],
     ],
   };
 }
@@ -633,7 +650,7 @@ async function handleUpdate(update, env) {
       const c = cmdMatch[1].toLowerCase();
       if (isReadOnlyCommand(c)) {
         setReadCache(`${c}:${role}:ts`, Date.now());
-      } else if (['article', 'done', 'allow', 'newtask', 'apply_fixes', 'proofread'].includes(c)) {
+      } else if (['article', 'done', 'allow', 'newtask', 'apply_fixes', 'proofread', 'release_notify'].includes(c)) {
         invalidateReadCache();
       }
     } else if (msg.voice || msg.document) {

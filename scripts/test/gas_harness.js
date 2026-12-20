@@ -80,9 +80,10 @@ class MockSpreadsheet {
 }
 
 class MockFile {
-  constructor(name, id, mime, content) {
+  constructor(name, id, mime, content, folderRef) {
     this.name = name; this.id = id; this.mime = mime; this.content = content || '';
     this.updated = new Date('2026-12-18T12:00:00Z'); this.trashed = false;
+    this._folder = folderRef || null;
   }
   getId() { return this.id; }
   getName() { return this.name; }
@@ -91,6 +92,14 @@ class MockFile {
   getMimeType() { return this.mime; }
   setName(n) { this.name = n; return this; }
   setTrashed(v) { this.trashed = v; return this; }
+  moveTo(destFolder) {
+    if (this._folder) {
+      this._folder.files = this._folder.files.filter(f => f.id !== this.id);
+    }
+    destFolder.files.push(this);
+    this._folder = destFolder;
+    return this;
+  }
 }
 
 function iter(list) {
@@ -107,8 +116,10 @@ class MockFolder {
   getFilesByType(mime) { return iter(this.files.filter(f => !f.trashed && f.mime === mime)); }
   createFile(a, b, c) {
     const name = typeof a === 'string' ? a : (a.getName ? a.getName() : 'blob');
-    const f = new MockFile(name, this.id + '_f' + (this.files.length + 1), c || 'text/plain', typeof b === 'string' ? b : '');
-    this.files.push(f); this.created.push(f); return f;
+    const f = new MockFile(name, this.id + '_f' + (this.files.length + 1), c || 'text/plain', typeof b === 'string' ? b : '', this);
+    this.files.push(f); this.created.push(f);
+    if (this._registry) this._registry[f.id] = f;
+    return f;
   }
 }
 
@@ -130,6 +141,7 @@ function createEnv(options = {}) {
   const cacheStore = new Map();
   const spreadsheets = {};
   const folders = {};
+  const filesById = {};
   const docs = {};
 
   function ss(id) {
@@ -139,7 +151,11 @@ function createEnv(options = {}) {
   }
   function folder(id) {
     assertSafeId('Folder', id);
-    if (!folders[id]) folders[id] = new MockFolder(id);
+    if (!folders[id]) {
+      const f = new MockFolder(id);
+      f._registry = filesById;
+      folders[id] = f;
+    }
     return folders[id];
   }
 
@@ -171,7 +187,11 @@ function createEnv(options = {}) {
     SpreadsheetApp: { openById: ss, getActive: () => { throw new Error('SAFETY: getActive'); } },
     DriveApp: {
       getFolderById: folder,
-      getFileById: () => { throw new Error('SAFETY: DriveApp.getFileById не замокан'); },
+      getFileById: id => {
+        assertSafeId('File', id);
+        if (!filesById[id]) throw new Error('SAFETY: файл не зарегистрирован в харнесе: ' + id);
+        return filesById[id];
+      },
     },
     DocumentApp: {
       openById: id => {
@@ -179,7 +199,16 @@ function createEnv(options = {}) {
         if (!d) throw new Error('SAFETY: документ не зарегистрирован в харнесе: ' + id);
         return d;
       },
-      create: () => { throw new Error('DocumentApp.create не замокан'); },
+      create: name => {
+        const id = 'TEST_CREATED_DOC_' + (Object.keys(docs).length + 1);
+        const f = new MockFile(name, id, 'application/vnd.google-apps.document', '', null);
+        filesById[id] = f;
+        const doc = { text: '', setTextCalls: 0, saved: 0, getId: () => id };
+        doc.getBody = () => ({ getText: () => doc.text, setText: t => { doc.text = t; doc.setTextCalls++; } });
+        doc.saveAndClose = () => { doc.saved++; };
+        docs[id] = doc;
+        return doc;
+      },
     },
     Utilities: {
       DigestAlgorithm: { SHA_256: 'SHA_256' },
@@ -201,7 +230,7 @@ function createEnv(options = {}) {
         let body = {};
         try { body = opts.payload ? JSON.parse(opts.payload) : {}; } catch (e) { body = { raw: opts.payload }; }
         let respBody = { ok: true, result: {} };
-        if (u.startsWith('https://api.telegram.org/botTEST:')) {
+        if (u.startsWith('https://api.telegram.org/botTEST:') || u.startsWith('https://api.telegram.org/file/botTEST:')) {
           const method = u.split('/').pop();
           calls.telegram.push({ method, ...body });
           if (method === 'getFile') respBody = { ok: true, result: { file_path: 'x' } };
@@ -219,7 +248,7 @@ function createEnv(options = {}) {
           calls.blocked.push({ url: u, reason: 'host not allowed' });
           throw new Error('SAFETY: заблокирован запрос к ' + u);
         }
-        return { getResponseCode: () => 200, getContentText: () => JSON.stringify(respBody), getBlob: () => ({ getBytes: () => [] }) };
+        return { getResponseCode: () => 200, getContentText: () => JSON.stringify(respBody), getBlob: () => ({ getBytes: () => Array.from(Buffer.from('OGG_AUDIO')), getName: () => 'voice.ogg', setName() { return this; } }) };
       },
     },
     ScriptApp: { getProjectTriggers: () => [], newTrigger: () => noopProxy(), deleteTrigger() {}, getService: () => ({ getUrl: () => 'https://script.google.com/macros/s/TEST/exec' }) },
@@ -255,8 +284,9 @@ function createEnv(options = {}) {
     /** Mock Google Doc в папке. Фиксирует, сколько раз вызван setText (потеря форматирования). */
     addDoc(folderId, name, text) {
       const f = folder(folderId);
-      const file = new MockFile(name, folderId + '_doc' + (f.files.length + 1), consts && ctx.MimeType.GOOGLE_DOCS);
+      const file = new MockFile(name, folderId + '_doc' + (f.files.length + 1), consts && ctx.MimeType.GOOGLE_DOCS, '', f);
       f.files.push(file);
+      filesById[file.id] = file;
       const doc = { text, setTextCalls: 0, saved: 0 };
       doc.getBody = () => ({ getText: () => doc.text, setText: t => { doc.text = t; doc.setTextCalls++; } });
       doc.saveAndClose = () => { doc.saved++; };
@@ -273,6 +303,10 @@ function createEnv(options = {}) {
     msg(from, text, extra = {}) {
       api._uid = (api._uid || 1000) + 1;
       return { update_id: api._uid, message: Object.assign({ message_id: api._uid, date: 1, chat: { id: from.id, type: 'private' }, from: { id: from.id, username: from.username, first_name: from.name || 'T' }, text }, extra) };
+    },
+    voice(from, fileId = 'v_file_1') {
+      api._uid = (api._uid || 1000) + 1;
+      return { update_id: api._uid, message: { message_id: api._uid, date: 1, chat: { id: from.id, type: 'private' }, from: { id: from.id, username: from.username, first_name: from.name || 'T' }, voice: { file_id: fileId, mime_type: 'audio/ogg', duration: 5 } } };
     },
     cb(from, data) {
       api._uid = (api._uid || 1000) + 1;
