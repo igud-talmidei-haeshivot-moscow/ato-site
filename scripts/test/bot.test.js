@@ -314,7 +314,7 @@ test('BUG: роль "reader" в листе Bot_Allowed_Users превращае�
 });
 
 // ---------------------------------------------------------------- 7. Новые фичи v6.5
-test('v6.5 reader: строго 2 кнопки и отказ на все новые колбэки и команды', () => {
+test('v6.5 reader: строго 3 кнопки (Мысль дня, вопрос, подписка) и отказ на все редакционные колбэки и команды', () => {
   const env = setup();
   env.spreadsheets.TEST_ARCHIVE.addSheet('Reader_Questions', [
     ['дата', 'текст', 'статус'],
@@ -322,7 +322,8 @@ test('v6.5 reader: строго 2 кнопки и отказ на все нов�
   ]);
   env.post(env.msg(USERS.reader, '/start'));
   const kb = env.sent()[env.sent().length - 1].reply_markup.inline_keyboard;
-  assert.equal(kb.flat().length, 2, 'у reader должно быть ровно 2 кнопки');
+  assert.equal(kb.flat().length, 3, 'у reader должно быть ровно 3 кнопки');
+  assert.deepEqual(kb.flat().map(b => b.callback_data), ['wisdom:next', 'reader:ask', 'reader:sub']);
 
   for (const data of ['q:page:0', 'q:take:2', 'q:arch:2', 'q:fwd:2', 'rn:send:x', 'rn:cancel', 'rdy:ask:TEST_1', 'rdy:go:TEST_1', 'menu:questions', 'menu:release_notify', 'menu:stats']) {
     env.resetCalls();
@@ -330,6 +331,43 @@ test('v6.5 reader: строго 2 кнопки и отказ на все нов�
     assert.ok(env.calls.telegram.some(c => c.method === 'answerCallbackQuery' && /только для редакции/i.test(c.text || '')), data);
   }
   assert.equal(env.spreadsheets.TEST_ARCHIVE.sheets['Reader_Questions'].rows[1][2], 'Новый');
+});
+
+test('v6.5 /wisdom и wisdom:next: отправляет PNG-карточку со ссылкой на статью, не повторяет подряд, есть fallback', () => {
+  const env = setup();
+  env.spreadsheets.TEST_ARCHIVE.addSheet('Quotes', [
+    ['Цитата', 'Источник / Автор', 'Ссылка на PDF'],
+    ['Первая мудрость о единстве.', 'Из статьи «Единство» • аТомим А', 'https://example.com/a.pdf'],
+    ['Вторая мудрость о свете.', 'Из статьи «Свет» • аТомим Б', 'https://example.com/b.pdf'],
+  ]);
+
+  // reader жмёт кнопку «Получить мысль»
+  env.post(env.cb(USERS.reader, 'wisdom:next'));
+  const p1 = env.calls.telegram.find(c => c.method === 'sendPhoto');
+  assert.ok(p1, 'должен отправлять PNG-карточку через sendPhoto');
+  assert.match(p1.photo, /\/q_[0-9a-f]{10}\.jpg$/);
+  const urlBtn1 = p1.reply_markup.inline_keyboard.flat().find(b => b.url);
+  assert.ok(urlBtn1 && /^https:\/\/example\.com\/[ab]\.pdf$/.test(urlBtn1.url), 'должна быть кнопка-ссылка на статью');
+  assert.ok(p1.reply_markup.inline_keyboard.flat().some(b => b.callback_data === 'wisdom:next'));
+
+  // Следующее нажатие НЕ повторяет ту же карточку
+  env.resetCalls();
+  env.post(env.cb(USERS.reader, 'wisdom:next'));
+  const p2 = env.calls.telegram.find(c => c.method === 'sendPhoto');
+  assert.ok(p2 && p2.photo !== p1.photo, 'две мысли подряд не должны совпадать');
+
+  // Fallback: если sendPhoto не сработал — шлёт красивый текст + ссылку на статью
+  const realFetch = env.ctx.UrlFetchApp.fetch;
+  env.ctx.UrlFetchApp.fetch = (url, opts) => {
+    if (String(url).endsWith('/sendPhoto')) {
+      return { getResponseCode: () => 400, getContentText: () => JSON.stringify({ ok: false, error_code: 400, description: 'failed to get HTTP URL content' }) };
+    }
+    return realFetch(url, opts);
+  };
+  env.resetCalls();
+  env.post(env.msg(USERS.reader, '/wisdom'));
+  assert.match(env.lastText(), /Мысль дня АТО/);
+  assert.ok(env.sent()[env.sent().length - 1].reply_markup.inline_keyboard.flat().some(b => b.url));
 });
 
 test('v6.5 /questions: лента с пагинацией, взять в номер, в архив, пересылка', () => {

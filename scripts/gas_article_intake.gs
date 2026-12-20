@@ -40,6 +40,10 @@ const JOURNAL_SHEET_NAME = 'Редакционный журнал - Тевет';
 const SITE_EXPORT_SHEET_NAME = 'Site_Export';
 const READER_QUESTIONS_SHEET_NAME = 'Reader_Questions';
 const RELEASE_SUBSCRIBERS_SHEET_NAME = 'Release_Subscribers';
+const QUOTES_SHEET_NAME = 'Quotes';
+const DEFAULT_QUOTE_CARDS_BASE_URL = 'https://igud-talmidei-haeshivot-moscow.github.io/ato-site/data/quote_cards';
+const QUOTES_CACHE_KEY = 'tg_quotes_pool_v1';
+const QUOTES_CACHE_TTL_SECONDS = 600;
 const USERS_SHEET_NAME = 'Users';
 const USER_VALID_ROLE_STATUSES = {
   'Ученик ешивы': true,
@@ -94,6 +98,7 @@ const BTN_STATS = '📈 Статистика сайта';
 const BTN_ALLOW_HELP = '👥 Добавить доступ';
 const BTN_STATUS = 'ℹ️ Статус';
 const BTN_HELP = '❓ Как пользоваться';
+const BTN_READER_WISDOM = '🌿 Получить мысль';
 const BTN_READER_ASK = '❓ Анонимный вопрос';
 const BTN_READER_SUB = '🔔 Новый выпуск';
 
@@ -480,7 +485,7 @@ function canUseAction_(role, action) {
     return action === 'post' || action === 'cancel' || action === 'status' || action === 'help';
   }
   if (role === ROLE_READER) {
-    return action === 'reader_ask' || action === 'reader_sub' || action === 'cancel';
+    return action === 'wisdom' || action === 'reader_ask' || action === 'reader_sub' || action === 'cancel';
   }
   return false;
 }
@@ -528,6 +533,7 @@ function getConfig_() {
     archiveSheetId: archiveSheetId,
     journalSheetId: journalSheetId,
     designerUserId: getProp('DESIGNER_USER_ID') || getProp('LEV_USER_ID') || '',
+    quoteCardsBaseUrl: getProp('QUOTE_CARDS_BASE_URL', DEFAULT_QUOTE_CARDS_BASE_URL).replace(/\/+$/, ''),
     testMode: getProp('TEST_MODE', '').toUpperCase() === 'TRUE' || getProp('GITHUB_REPOSITORY', DEFAULT_GITHUB_REPO) === 'test-local/disabled',
     allowedChatId: getProp('TG_INTAKE_CHAT_ID'),
     allowedIds: ids,
@@ -814,6 +820,15 @@ function markUpdateProcessed_(updateId) {
   CacheService.getScriptCache().put('tg_upd_' + String(updateId), '1', UPDATE_DEDUP_TTL_SECONDS);
 }
 
+function sha1Hex_(inputStr) {
+  const bytes = Utilities.newBlob(String(inputStr || '')).getBytes();
+  const digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_1, bytes);
+  return digest.map(function(b) {
+    const v = b < 0 ? b + 256 : b;
+    return (v < 16 ? '0' : '') + v.toString(16);
+  }).join('');
+}
+
 function sha256Hex_(inputBytesOrString) {
   const bytes = typeof inputBytesOrString === 'string'
     ? Utilities.newBlob(inputBytesOrString).getBytes()
@@ -955,6 +970,7 @@ function matchMenuButton_(raw) {
   if (norm === 'статистика сайта' || norm === 'статистика' || norm === 'аудитория') return 'stats';
   if (norm === 'добавить доступ' || norm === 'доступ') return 'allow_help';
   if (norm === 'как пользоваться' || norm === 'помощь' || norm === 'справка') return 'help';
+  if (norm === 'получить мысль' || norm === 'мысль дня' || norm === 'мысль' || norm === 'дай мудрости' || norm === 'цитата') return 'wisdom';
   if (norm === 'анонимный вопрос') return 'reader_ask';
   if (norm === 'новый выпуск') return 'reader_sub';
   if (norm === 'статус') return 'status';
@@ -1548,6 +1564,7 @@ function handleLeaderboardGet_(cfg) {
 function buildReaderKeyboard_() {
   return {
     inline_keyboard: [
+      [{ text: BTN_READER_WISDOM, callback_data: 'wisdom:next' }],
       [{ text: BTN_READER_ASK, callback_data: 'reader:ask' }],
       [{ text: BTN_READER_SUB, callback_data: 'reader:sub' }],
     ],
@@ -1557,9 +1574,113 @@ function buildReaderKeyboard_() {
 function sendReaderMenu_(cfg, chatId, replyToMessageId) {
   const txt = [
     'Привет! Это бот сообщества АТО.',
-    'Вы можете задать анонимный вопрос редакции или подписаться на тихое уведомление о выходе нового номера (1 раз в месяц).',
+    'Нажмите «' + BTN_READER_WISDOM + '», чтобы получить карточку с мыслью из наших статей (со ссылкой на полный текст), задайте анонимный вопрос редакции или подпишитесь на тихое уведомление о новом номере (1 раз в месяц).',
   ].join('\n');
   tgSendMessage_(cfg, chatId, txt, replyToMessageId, buildReaderKeyboard_());
+}
+
+function loadQuotesPool_(cfg) {
+  const cache = CacheService.getScriptCache();
+  const cached = cache.get(QUOTES_CACHE_KEY);
+  if (cached) {
+    try {
+      const parsed = JSON.parse(cached);
+      if (Array.isArray(parsed) && parsed.length) return parsed;
+    } catch (e) {}
+  }
+
+  const out = [];
+  const ss = SpreadsheetApp.openById(cfg.archiveSheetId);
+  const sheet = ss.getSheetByName(QUOTES_SHEET_NAME);
+  if (sheet && sheet.getLastRow() > 1) {
+    const values = sheet.getDataRange().getValues();
+    for (let i = 1; i < values.length; i++) {
+      const row = values[i] || [];
+      const text = String(row[0] || '').trim();
+      if (!text) continue;
+      const source = String(row[1] || '').trim();
+      const articleUrl = String(row[2] || '').trim();
+      const explicitCard = row[3] !== undefined ? String(row[3] || '').trim() : '';
+      const id = 'q_' + sha1Hex_(text.toLowerCase()).slice(0, 10);
+      out.push({
+        id: id,
+        text: text,
+        source: source,
+        articleUrl: /^https?:\/\//i.test(articleUrl) ? articleUrl : '',
+        cardUrl: /^https?:\/\//i.test(explicitCard) ? explicitCard : '',
+      });
+    }
+  }
+  if (out.length) {
+    try {
+      const json = JSON.stringify(out);
+      if (json.length < 90000) cache.put(QUOTES_CACHE_KEY, json, QUOTES_CACHE_TTL_SECONDS);
+    } catch (e) {}
+  }
+  return out;
+}
+
+function pickNextQuote_(quotes, userKey) {
+  if (!quotes || !quotes.length) return null;
+  if (quotes.length === 1) return quotes[0];
+  const cache = CacheService.getScriptCache();
+  const lastKey = 'tg_last_wisdom_' + String(userKey);
+  const lastId = cache.get(lastKey) || '';
+  let idx = Math.floor(Math.random() * quotes.length);
+  if (quotes[idx].id === lastId) idx = (idx + 1) % quotes.length;
+  const chosen = quotes[idx];
+  try { cache.put(lastKey, chosen.id, 3600); } catch (e) {}
+  return chosen;
+}
+
+function buildWisdomKeyboard_(quote) {
+  const rows = [];
+  if (quote && quote.articleUrl) {
+    rows.push([{ text: '📖 Читать статью', url: quote.articleUrl }]);
+  }
+  rows.push([{ text: '🌿 Ещё мысль', callback_data: 'wisdom:next' }]);
+  return { inline_keyboard: rows };
+}
+
+function sendWisdomCard_(cfg, chatId, replyToMessageId, userKey) {
+  try {
+    const quotes = loadQuotesPool_(cfg);
+    if (!quotes.length) {
+      tgSendMessage_(cfg, chatId, 'Подборка мыслей пока пуста — скоро добавим!', replyToMessageId, buildReaderKeyboard_());
+      return;
+    }
+    const q = pickNextQuote_(quotes, userKey);
+    const kb = buildWisdomKeyboard_(q);
+    const caption = [
+      q.source ? ('✦ ' + q.source) : '✦ Мысль дня АТО',
+      '@Igud_Talmidei_Haeshivot_5787',
+    ].join('\n').slice(0, 1000);
+
+    const cardUrl = q.cardUrl || (cfg.quoteCardsBaseUrl ? (cfg.quoteCardsBaseUrl + '/' + q.id + '.jpg') : '');
+    if (cardUrl) {
+      const pPayload = {
+        chat_id: chatId,
+        photo: cardUrl,
+        caption: caption,
+        reply_markup: kb,
+      };
+      if (replyToMessageId) pPayload.reply_to_message_id = replyToMessageId;
+      const pRes = tgApi_(cfg.botToken, 'sendPhoto', pPayload);
+      if (pRes && pRes.ok) return;
+    }
+
+    // Аккуратный fallback, если карточка-картинка ещё не сгенерирована
+    const fallbackText = [
+      '✦ Мысль дня АТО',
+      '',
+      '“' + q.text + '”',
+      '',
+      q.source ? ('— ' + q.source) : '',
+    ].filter(function(l, i) { return l !== '' || i === 1 || i === 3; }).join('\n');
+    tgSendMessage_(cfg, chatId, fallbackText, replyToMessageId, kb);
+  } catch (err) {
+    tgSendMessage_(cfg, chatId, 'Не удалось загрузить мысль: ' + (err && err.message ? err.message : String(err)), replyToMessageId, buildReaderKeyboard_());
+  }
 }
 
 // ============================================================================
@@ -2661,6 +2782,14 @@ function handleCallbackQuery_(cb, cfg) {
   const userKey = sender.id !== undefined ? String(sender.id) : String(chatId);
   const rawData = String(cb.data || '').trim();
 
+  // Мысль дня АТО (доступно всем, включая читателей)
+  if (rawData === 'wisdom:next') {
+    tgAnswerCallback_(cfg, cb.id, '');
+    setDebugBranch_('cb_wisdom_next');
+    sendWisdomCard_(cfg, chatId, null, userKey);
+    return;
+  }
+
   // Публичная роль reader
   if (rawData === 'reader:ask') {
     tgAnswerCallback_(cfg, cb.id, '');
@@ -3131,6 +3260,11 @@ function handleMessage_(msg, cfg) {
       return;
     }
     const rBtn = matchMenuButton_(text);
+    if (rBtn === 'wisdom' || /^\/(?:wisdom|thought)(?:@\w+)?(?:\s|$)/i.test(text)) {
+      setDebugBranch_('reader_wisdom');
+      sendWisdomCard_(cfg, chatId, msgId, userKey);
+      return;
+    }
     if (rBtn === 'reader_ask') {
       setDebugBranch_('reader_ask_prompt');
       setPendingAction_(userKey, 'reader_question');
@@ -3337,6 +3471,11 @@ function handleMessage_(msg, cfg) {
       sendReleaseNotifyPrompt_(cfg, chatId, msgId);
       return;
     }
+    if (cmd === 'wisdom' || cmd === 'thought') {
+      setDebugBranch_('cmd_wisdom');
+      sendWisdomCard_(cfg, chatId, msgId, userKey);
+      return;
+    }
     if (cmd === 'stats') {
       if (!canUseAction_(role, 'stats')) { denyRoleMessage_(cfg, chatId, msgId, role); return; }
       setDebugBranch_('cmd_stats');
@@ -3369,6 +3508,7 @@ function handleMessage_(msg, cfg) {
     if (btnAction === 'proofread') { runProofreadWithGemini_(cfg, chatId, msgId, role); return; }
     if (btnAction === 'questions') { sendQuestionsFeed_(cfg, chatId, msgId, 0, role); return; }
     if (btnAction === 'release_notify') { clearReleaseNotifyState_(userKey); setPendingAction_(userKey, 'release_notify_text'); sendReleaseNotifyPrompt_(cfg, chatId, msgId); return; }
+    if (btnAction === 'wisdom') { sendWisdomCard_(cfg, chatId, msgId, userKey); return; }
     if (btnAction === 'stats') { sendAudienceStats_(cfg, chatId, msgId, role); return; }
     if (btnAction === 'allow_help') { sendAllowHelp_(cfg, chatId, msgId, role); return; }
     if (btnAction === 'help') { sendHelp_(cfg, chatId, msgId, role); return; }
