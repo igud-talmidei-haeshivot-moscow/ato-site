@@ -42,6 +42,8 @@ const QUIZ_BEST_STORAGE_KEY = "ato_quiz_best_v1";
 const PLAYLISTS_STORAGE_KEY = "ato_playlists_v1";
 const OFFLINE_META_STORAGE_KEY = "ato_offline_meta_v1";
 const OFFLINE_CACHE_NAME = "ato-offline-v1";
+const HEBREW_COURSE_STORAGE_KEY = "ato_hebrew_course_v1";
+const DAILY_QUOTE_STORAGE_KEY = "ato_daily_quote_v1";
 const AUTH_TOKEN_STORAGE_KEY = "ato_auth_token_v1";
 const AUTH_PROFILE_STORAGE_KEY = "ato_auth_profile_v1";
 const USER_SETTINGS_STORAGE_KEY = "ato_settings_v1";
@@ -52,7 +54,6 @@ const FONT_SCALE_OPTIONS = [
 ];
 const THEME_OPTIONS = [
   { id: "light", label: "Светлая" },
-  { id: "sepia", label: "Сепия" },
   { id: "dark", label: "Тёмная" },
 ];
 
@@ -325,6 +326,11 @@ function handleHashNavigation() {
     return;
   }
 
+  if (/^(hebrew|course)$/i.test(hash)) {
+    navigateToMode("HEBREW");
+    return;
+  }
+
   const issueMatch = hash.match(/^issue-(\d+)$/i);
   if (issueMatch) {
     const idx = parseInt(issueMatch[1], 10) - 1;
@@ -365,8 +371,7 @@ function handleHashNavigation() {
     const idx = parseInt(quoteMatch[1], 10) - 1;
     if (allQuotes[idx]) {
       navigateToMode("HOME");
-      currentQuoteIndex = idx;
-      renderDailyQuote(false);
+      renderDailyQuote(false, idx);
       const slot = document.getElementById("dailyQuoteSlot");
       if (slot) {
         slot.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -529,7 +534,7 @@ function setActiveButton(targetBtn) {
 
   if (targetBtn) {
     targetBtn.classList.add("active");
-  } else if (currentMode === "NEWS" || currentMode === "ABOUT" || currentMode === "DONATE") {
+  } else if (currentMode === "NEWS" || currentMode === "ABOUT" || currentMode === "DONATE" || currentMode === "HEBREW") {
     document.getElementById("moreMenuToggle")?.classList.add("active");
   }
 
@@ -1056,10 +1061,12 @@ function buildOfflineTargetUrls() {
   const urls = [
     "./",
     "./index.html",
-    "./style.css?v=20261221-1",
-    "./app.js?v=20261221-1",
+    "./style.css?v=20261221-3",
+    "./app.js?v=20261221-3",
     "./data/quiz.json",
     "./data/quote_cards/manifest.json",
+    "./data/hebrew_course_data.js?v=20261221-3",
+    "./hebrew_course.js?v=20261221-3",
     "./logo.png",
     "./icon-192.png",
     "./icon-512.png",
@@ -1749,7 +1756,209 @@ function updateDailyQuoteCardButton() {
   }
 }
 
-function renderDailyQuote(excludeCurrent = false, forcedIndex = null) {
+function getDailyQuoteDateKey() {
+  try {
+    const fmt = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Europe/Moscow",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    });
+    const str = fmt.format(new Date());
+    if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
+  } catch (_) {}
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function hashQuoteSeed32(str) {
+  let h = 2166136261 >>> 0;
+  const input = String(str || "");
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h >>> 0;
+}
+
+function createSeededRng(seedNum) {
+  let a = (seedNum >>> 0) || 1;
+  return function () {
+    a |= 0;
+    a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function buildShuffledQuoteIndices(count, seedStr, avoidFirstIndex = -1) {
+  const arr = [];
+  for (let i = 0; i < count; i++) arr.push(i);
+  if (count <= 1) return arr;
+  const rng = createSeededRng(hashQuoteSeed32(seedStr));
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    const tmp = arr[i];
+    arr[i] = arr[j];
+    arr[j] = tmp;
+  }
+  if (avoidFirstIndex >= 0 && arr[0] === avoidFirstIndex && arr.length > 1) {
+    const swapIdx = 1 + (hashQuoteSeed32(`${seedStr}:swap`) % (arr.length - 1));
+    const tmp = arr[0];
+    arr[0] = arr[swapIdx];
+    arr[swapIdx] = tmp;
+  }
+  return arr;
+}
+
+function getDailyQuoteStorageState(totalCount) {
+  const saved = readJsonStorage(DAILY_QUOTE_STORAGE_KEY, null);
+  const validIndex = (n) => Number.isInteger(n) && n >= 0 && n < totalCount;
+  const seenSet = new Set();
+  const shownDaily = [];
+  if (Array.isArray(saved?.shownDaily)) {
+    saved.shownDaily.forEach((idx) => {
+      if (validIndex(idx) && !seenSet.has(idx)) {
+        seenSet.add(idx);
+        shownDaily.push(idx);
+      }
+    });
+  }
+  let manualQueue = [];
+  if (Array.isArray(saved?.manualQueue) && saved.manualQueue.length === totalCount) {
+    const qSet = new Set();
+    const ok = saved.manualQueue.every((idx) => validIndex(idx) && !qSet.has(idx) && qSet.add(idx));
+    if (ok) manualQueue = saved.manualQueue.slice();
+  }
+  return {
+    date: typeof saved?.date === "string" ? saved.date : "",
+    dailyIndex: validIndex(saved?.dailyIndex) ? saved.dailyIndex : -1,
+    shownDaily,
+    manualQueue,
+    manualCursor: validIndex(saved?.manualCursor) ? saved.manualCursor : 0,
+    cycle: Number.isInteger(saved?.cycle) && saved.cycle >= 0 ? saved.cycle : 0,
+    total: totalCount,
+  };
+}
+
+function resolveStableDailyQuoteIndex(totalCount, dateKeyOverride = null) {
+  if (totalCount <= 1) return 0;
+  const todayKey = dateKeyOverride || getDailyQuoteDateKey();
+  const state = getDailyQuoteStorageState(totalCount);
+
+  if (state.date === todayKey && state.dailyIndex >= 0 && state.dailyIndex < totalCount) {
+    if (!state.manualQueue.length) {
+      const q = buildShuffledQuoteIndices(totalCount, `ato-queue-${todayKey}-c${state.cycle}`, -1);
+      const pos = q.indexOf(state.dailyIndex);
+      if (pos > 0) {
+        q[pos] = q[0];
+        q[0] = state.dailyIndex;
+      }
+      state.manualQueue = q;
+      state.manualCursor = 0;
+      writeJsonStorage(DAILY_QUOTE_STORAGE_KEY, state);
+    }
+    return state.dailyIndex;
+  }
+
+  const prevDaily = state.dailyIndex;
+  let shown = state.shownDaily.slice();
+  if (shown.length >= totalCount) {
+    shown = [];
+    state.cycle += 1;
+  }
+
+  const shownSet = new Set(shown);
+  let remaining = [];
+  for (let i = 0; i < totalCount; i++) {
+    if (!shownSet.has(i)) remaining.push(i);
+  }
+  if (!remaining.length) {
+    remaining = Array.from({ length: totalCount }, (_, i) => i);
+  }
+  if (remaining.length > 1 && prevDaily >= 0) {
+    const withoutPrev = remaining.filter((i) => i !== prevDaily);
+    if (withoutPrev.length) remaining = withoutPrev;
+  }
+
+  const shuffledRemaining = buildShuffledQuoteIndices(
+    remaining.length,
+    `ato-daily-${todayKey}-c${state.cycle}-n${totalCount}`,
+    -1
+  );
+  const pickedIndex = remaining[shuffledRemaining[0]];
+
+  shown.push(pickedIndex);
+  const queue = buildShuffledQuoteIndices(totalCount, `ato-queue-${todayKey}-c${state.cycle}`, -1);
+  const pos = queue.indexOf(pickedIndex);
+  if (pos > 0) {
+    queue[pos] = queue[0];
+    queue[0] = pickedIndex;
+  }
+
+  const nextState = {
+    date: todayKey,
+    dailyIndex: pickedIndex,
+    shownDaily: shown,
+    manualQueue: queue,
+    manualCursor: 0,
+    cycle: state.cycle,
+    total: totalCount,
+  };
+  writeJsonStorage(DAILY_QUOTE_STORAGE_KEY, nextState);
+  return pickedIndex;
+}
+
+function stepShuffledQuoteIndex(totalCount, stepDelta = 1) {
+  if (totalCount <= 1) return 0;
+  const todayKey = getDailyQuoteDateKey();
+  const state = getDailyQuoteStorageState(totalCount);
+  if (state.dailyIndex < 0) {
+    resolveStableDailyQuoteIndex(totalCount, todayKey);
+  }
+  const fresh = getDailyQuoteStorageState(totalCount);
+
+  if (!fresh.manualQueue.length) {
+    fresh.manualQueue = buildShuffledQuoteIndices(totalCount, `ato-queue-${todayKey}-c${fresh.cycle}`, currentQuoteIndex);
+    fresh.manualCursor = Math.max(0, fresh.manualQueue.indexOf(currentQuoteIndex));
+  }
+
+  let cursor = fresh.manualQueue.indexOf(currentQuoteIndex);
+  if (cursor < 0) cursor = fresh.manualCursor;
+
+  const delta = stepDelta < 0 ? -1 : 1;
+  let nextCursor = cursor + delta;
+  let nextQueue = fresh.manualQueue;
+  let nextCycle = fresh.cycle;
+
+  if (nextCursor >= nextQueue.length) {
+    nextCycle += 1;
+    nextQueue = buildShuffledQuoteIndices(totalCount, `ato-queue-${todayKey}-c${nextCycle}-${Date.now()}`, currentQuoteIndex);
+    nextCursor = 0;
+  } else if (nextCursor < 0) {
+    nextCursor = nextQueue.length - 1;
+  }
+
+  let nextIndex = nextQueue[nextCursor];
+  if (nextIndex === currentQuoteIndex && totalCount > 1) {
+    nextCursor = (nextCursor + 1) % nextQueue.length;
+    nextIndex = nextQueue[nextCursor];
+  }
+
+  writeJsonStorage(DAILY_QUOTE_STORAGE_KEY, {
+    ...fresh,
+    manualQueue: nextQueue,
+    manualCursor: nextCursor,
+    cycle: nextCycle,
+  });
+  return nextIndex;
+}
+
+function renderDailyQuote(excludeCurrent = false, forcedIndex = null, stepDelta = 0) {
   const slot = document.getElementById("dailyQuoteSlot");
   if (!slot || allQuotes.length === 0) return;
 
@@ -1757,12 +1966,10 @@ function renderDailyQuote(excludeCurrent = false, forcedIndex = null) {
     currentQuoteIndex = forcedIndex;
   } else if (allQuotes.length === 1) {
     currentQuoteIndex = 0;
+  } else if (excludeCurrent || stepDelta !== 0) {
+    currentQuoteIndex = stepShuffledQuoteIndex(allQuotes.length, stepDelta < 0 ? -1 : 1);
   } else {
-    let nextIndex = Math.floor(Math.random() * allQuotes.length);
-    if (excludeCurrent && nextIndex === currentQuoteIndex) {
-      nextIndex = (nextIndex + 1) % allQuotes.length;
-    }
-    currentQuoteIndex = nextIndex;
+    currentQuoteIndex = resolveStableDailyQuoteIndex(allQuotes.length);
   }
 
   const item = allQuotes[currentQuoteIndex];
@@ -1848,7 +2055,7 @@ function renderDailyQuote(excludeCurrent = false, forcedIndex = null) {
     prevBtn.textContent = "←";
     prevBtn.title = "Предыдущая мысль";
     prevBtn.setAttribute("aria-label", "Предыдущая мысль");
-    prevBtn.onclick = () => renderDailyQuote(false, (currentQuoteIndex - 1 + allQuotes.length) % allQuotes.length);
+    prevBtn.onclick = () => renderDailyQuote(true, null, -1);
     actionsEl.appendChild(prevBtn);
 
     const nextSeqBtn = document.createElement("button");
@@ -1857,15 +2064,8 @@ function renderDailyQuote(excludeCurrent = false, forcedIndex = null) {
     nextSeqBtn.textContent = "→";
     nextSeqBtn.title = "Следующая мысль";
     nextSeqBtn.setAttribute("aria-label", "Следующая мысль");
-    nextSeqBtn.onclick = () => renderDailyQuote(false, (currentQuoteIndex + 1) % allQuotes.length);
+    nextSeqBtn.onclick = () => renderDailyQuote(true, null, 1);
     actionsEl.appendChild(nextSeqBtn);
-
-    const randomBtn = document.createElement("button");
-    randomBtn.type = "button";
-    randomBtn.className = "quote-btn";
-    randomBtn.textContent = "Ещё мысль ↻";
-    randomBtn.onclick = () => renderDailyQuote(true);
-    actionsEl.appendChild(randomBtn);
   }
 }
 
@@ -3722,6 +3922,15 @@ function renderContent() {
     return;
   }
 
+  if (currentMode === "HEBREW") {
+    if (typeof window.renderHebrewCourseSection === "function") {
+      window.renderHebrewCourseSection(area);
+    } else {
+      area.innerHTML = '<div class="status-box">Модуль курса иврита не загружен.</div>';
+    }
+    return;
+  }
+
   if (sheetsLoadFailed) {
     area.innerHTML = '<div class="status-box">Не удалось загрузить данные. Проверьте интернет или воспользуйтесь ранее сохранённым офлайн-режимом.</div>';
     return;
@@ -4786,7 +4995,11 @@ function renderQuizzesSection(area) {
 
   const qText = document.createElement("div");
   qText.className = "quiz-question-text";
-  qText.textContent = currentQ.question;
+  if (typeof window.appendAtoBidiText === "function") {
+    window.appendAtoBidiText(qText, currentQ.question || "", true);
+  } else {
+    qText.textContent = currentQ.question;
+  }
 
   card.append(metaBar, progressTrack, qText);
 
@@ -4797,7 +5010,11 @@ function renderQuizzesSection(area) {
     summary.textContent = "Источник";
     const spoilerBody = document.createElement("div");
     spoilerBody.className = "quiz-source-spoiler-body";
-    spoilerBody.textContent = currentQ.source;
+    if (typeof window.appendAtoBidiText === "function") {
+      window.appendAtoBidiText(spoilerBody, currentQ.source || "", true);
+    } else {
+      spoilerBody.textContent = currentQ.source;
+    }
     spoiler.append(summary, spoilerBody);
     card.appendChild(spoiler);
   }
@@ -4852,14 +5069,22 @@ function renderQuizzesSection(area) {
 
     const fbText = document.createElement("div");
     fbText.className = "quiz-feedback-text";
-    fbText.textContent = currentQ.explanation;
+    if (typeof window.appendAtoBidiText === "function") {
+      window.appendAtoBidiText(fbText, currentQ.explanation || "", true);
+    } else {
+      fbText.textContent = currentQ.explanation;
+    }
 
     fb.append(fbStatus, fbText);
 
     if (currentQ.source) {
       const fbSource = document.createElement("div");
       fbSource.className = "quiz-source-line";
-      fbSource.textContent = `Источник: ${currentQ.source}`;
+      if (typeof window.appendAtoBidiText === "function") {
+        window.appendAtoBidiText(fbSource, `Источник: ${currentQ.source}`, true);
+      } else {
+        fbSource.textContent = `Источник: ${currentQ.source}`;
+      }
       fb.appendChild(fbSource);
     }
 
@@ -4917,6 +5142,11 @@ const ACHIEVEMENTS_LIST = [
   { id: "nigun_5", icon: "🎵", title: "Слушатель", hint: "Включить 5 разных нигунов" },
   { id: "bookmarks_3", icon: "⭐", title: "В коллекцию", hint: "Добавить 3 закладки" },
   { id: "secret_770", icon: "✨", title: "Нашёл 770!", lockedTitle: "???", hint: "Секретная ачивка", unlockedHint: "Лехаим! Ты нашёл секретную отметку АТО" },
+  { id: "hebrew_first_lesson", icon: "🌱", title: "Алеф-Бет", hint: "Пройти 1 урок в Курсе иврита" },
+  { id: "hebrew_words_25", icon: "🗂", title: "Словарный запас", hint: "Отметить «Знаю» у 25 слов иврита" },
+  { id: "hebrew_quiz_perfect", icon: "⚡", title: "Меткий перевод", hint: "Пройти мини-квиз слов без ошибок" },
+  { id: "hebrew_no_niqqud", icon: "📖", title: "Без огласовок", hint: "Включить чтение без огласовок (никуд)" },
+  { id: "hebrew_track_done", icon: "🎓", title: "Выпускник трека", hint: "Пройти все 5 уроков в одном из треков" },
 ];
 
 function getAchievementsState() {
@@ -4947,6 +5177,9 @@ function evaluateAchievements(notify = true) {
   const profileComplete = Boolean(profile && profile.display_name && profile.role_status && profile.consent_given);
   const bm = getBookmarksState();
   const totalBookmarks = bm.articles.length + bm.nigunim.length;
+  const hebMetrics = typeof window.getHebrewCourseMetrics === "function"
+    ? window.getHebrewCourseMetrics()
+    : null;
 
   const checks = {
     first_day: state.hasVisit || Boolean(authState.token && profile),
@@ -4959,6 +5192,11 @@ function evaluateAchievements(notify = true) {
     nigun_5: state.nigunsPlayed.length >= 5,
     bookmarks_3: totalBookmarks >= 3,
     secret_770: state.secretFound,
+    hebrew_first_lesson: Boolean(hebMetrics && hebMetrics.completedLessons >= 1),
+    hebrew_words_25: Boolean(hebMetrics && hebMetrics.knownWords >= 25),
+    hebrew_quiz_perfect: Boolean(hebMetrics && hebMetrics.perfectWordQuizzes >= 1),
+    hebrew_no_niqqud: Boolean(hebMetrics && hebMetrics.usedNoNiqqud),
+    hebrew_track_done: Boolean(hebMetrics && hebMetrics.anyTrackCompleted),
   };
 
   const newlyUnlocked = [];
@@ -5081,9 +5319,13 @@ function getUserSettings() {
   const saved = readJsonStorage(USER_SETTINGS_STORAGE_KEY, null);
   const fontSize = FONT_SCALE_OPTIONS.some(o => o.id === saved?.font_size) ? saved.font_size : "normal";
   const queryTheme = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("theme") : "";
+  const validSavedTheme = THEME_OPTIONS.some(o => o.id === saved?.theme) ? saved.theme : "light";
+  if (saved && typeof saved === "object" && saved.theme && !THEME_OPTIONS.some(o => o.id === saved.theme)) {
+    writeJsonStorage(USER_SETTINGS_STORAGE_KEY, { ...saved, theme: "light" });
+  }
   const theme = THEME_OPTIONS.some(o => o.id === queryTheme)
     ? queryTheme
-    : (THEME_OPTIONS.some(o => o.id === saved?.theme) ? saved.theme : "light");
+    : validSavedTheme;
   return {
     show_in_leaderboard: saved && typeof saved.show_in_leaderboard === "boolean" ? saved.show_in_leaderboard : true,
     show_streak_in_header: saved && typeof saved.show_streak_in_header === "boolean" ? saved.show_streak_in_header : true,
@@ -5781,7 +6023,7 @@ function renderSettingsTabView(bodyEl, p) {
     )
   );
 
-  // 3. Тема чтения (Светлая / Сепия / Тёмная)
+  // 3. Тема (Светлая / Тёмная)
   const themeCard = document.createElement("div");
   themeCard.className = "settings-block-card";
   const themeTitle = document.createElement("div");
@@ -5789,9 +6031,9 @@ function renderSettingsTabView(bodyEl, p) {
   themeTitle.textContent = "Тема";
   const themeDesc = document.createElement("div");
   themeDesc.className = "settings-row-desc";
-  themeDesc.textContent = "Выберите комфортное оформление: светлое, мягкую сепию или тёмную тему АТО";
+  themeDesc.textContent = "Выберите комфортное оформление: светлое или тёмную тему АТО";
   const themeGroup = document.createElement("div");
-  themeGroup.className = "settings-segmented";
+  themeGroup.className = "settings-segmented cols-2";
   themeGroup.setAttribute("role", "group");
   themeGroup.setAttribute("aria-label", "Тема");
 

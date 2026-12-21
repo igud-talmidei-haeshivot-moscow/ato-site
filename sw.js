@@ -1,4 +1,4 @@
-const STATIC_CACHE = "ato-static-v9";
+const STATIC_CACHE = "ato-static-v11";
 const DATA_CACHE = "ato-data-v1";
 const AUDIO_CACHE = "ato-audio-v1";
 const OFFLINE_CACHE = "ato-offline-v1";
@@ -7,10 +7,12 @@ const MAX_AUDIO_CACHE_ITEMS = 20;
 const APP_SHELL = [
   "./",
   "./index.html",
-  "./style.css?v=20261221-1",
-  "./app.js?v=20261221-1",
+  "./style.css?v=20261221-3",
+  "./app.js?v=20261221-3",
   "./data/quiz.json",
   "./data/quote_cards/manifest.json",
+  "./data/hebrew_course_data.js?v=20261221-3",
+  "./hebrew_course.js?v=20261221-3",
   "./logo.png",
   "./icon-192.png",
   "./icon-512.png",
