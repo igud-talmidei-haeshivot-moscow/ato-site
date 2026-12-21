@@ -1,5 +1,5 @@
 # КОНТЕКСТ 1 • HTML И PWA (АТО • תשפ״ז)
-_Автоматически собрано из ветки `main`: 2026-12-20 16:51 UTC_
+_Автоматически собрано из ветки `main`: 2026-12-21 07:33 UTC_
 
 ---
 
@@ -21,14 +21,16 @@ _Автоматически собрано из ветки `main`: 2026-12-20 16
   <meta property="og:url" content="https://igud-talmidei-haeshivot-moscow.github.io/ato-site/" />
   <meta property="og:title" content="Сообщество АТО • תשפ״ז — Архив изданий, новости и поддержка" />
   <meta property="og:description" content="Игуд Талмидей а-Ешивот Москва • Архив журналов, койвецов, новости ешивы, нигуним и редакционные статьи." />
-  <meta property="og:image" content="https://igud-talmidei-haeshivot-moscow.github.io/ato-site/logo.png" />
-  <meta property="og:image:alt" content="Логотип Игуд Талмидей а-Ешивот — Сообщество АТО" />
+  <meta property="og:image" content="https://igud-talmidei-haeshivot-moscow.github.io/ato-site/og-preview.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="Сообщество АТО — Игуд Талмидей а-Ешивот Москва" />
 
   <!-- Twitter / Карточка превью -->
-  <meta name="twitter:card" content="summary" />
+  <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="Сообщество АТО • תשפ״ז — Архив изданий, новости и поддержка" />
   <meta name="twitter:description" content="Игуд Талмидей а-Ешивот Москва • Архив журналов, койвецов, новости ешивы и редакционные статьи." />
-  <meta name="twitter:image" content="https://igud-talmidei-haeshivot-moscow.github.io/ato-site/logo.png" />
+  <meta name="twitter:image" content="https://igud-talmidei-haeshivot-moscow.github.io/ato-site/og-preview.png" />
 
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png" />
   <link rel="apple-touch-icon" sizes="192x192" href="icon-192.png" />
@@ -42,7 +44,7 @@ _Автоматически собрано из ветки `main`: 2026-12-20 16
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Oswald:wght@500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=20261220-8" />
+  <link rel="stylesheet" href="style.css?v=20261221-1" />
 
   <!-- Yandex.Metrika counter -->
   <script type="text/javascript">
@@ -126,6 +128,15 @@ _Автоматически собрано из ветки `main`: 2026-12-20 16
               <button type="button" class="more-menu-item" data-mode="ABOUT" role="menuitem">О сообществе</button>
               <button type="button" class="more-menu-item" data-mode="DONATE" role="menuitem">Пожертвования</button>
               <a href="https://t.me/TG_TOKEN_ATObot" target="_blank" rel="noopener noreferrer" class="more-menu-item more-menu-link" role="menuitem">Анонимный вопрос ↗</a>
+              <div class="more-menu-divider" role="separator"></div>
+              <div class="more-menu-theme-block">
+                <span class="more-menu-theme-label">Тема</span>
+                <div class="more-theme-segmented" role="group" aria-label="Тема">
+                  <button type="button" class="more-theme-btn" data-theme-choice="light" aria-pressed="false">Светлая</button>
+                  <button type="button" class="more-theme-btn" data-theme-choice="sepia" aria-pressed="false">Сепия</button>
+                  <button type="button" class="more-theme-btn" data-theme-choice="dark" aria-pressed="false">Тёмная</button>
+                </div>
+              </div>
             </div>
           </div>
         </nav>
@@ -165,6 +176,18 @@ _Автоматически собрано из ветки `main`: 2026-12-20 16
           <button type="button" id="pdfCopyLinkBtn" class="pdf-action-btn">Скопировать ссылку</button>
          <a href="#" id="pdfDownloadLink" target="_blank" rel="noopener noreferrer" class="pdf-action-btn">Скачать / Открыть ↗</a>
           <button type="button" id="pdfCloseBtn" class="pdf-close-btn">Закрыть ✕</button>
+        </div>
+      </div>
+      <div id="pdfMiniPlayer" class="pdf-mini-player" style="display:none;" aria-label="Нигун к статье">
+        <button type="button" id="pdfMiniPlayBtn" class="pdf-mini-play-btn" aria-label="Пуск / Пауза" title="Слушать нигун к статье">▶</button>
+        <div class="pdf-mini-meta">
+          <span class="pdf-mini-badge">♪ Нигун к статье</span>
+          <span id="pdfMiniTitle" class="pdf-mini-title">Нигун</span>
+        </div>
+        <div class="pdf-mini-progress-wrap">
+          <span id="pdfMiniCurTime" class="pdf-mini-time">0:00</span>
+          <input type="range" id="pdfMiniProgress" class="pdf-mini-progress" min="0" max="100" step="0.1" value="0" aria-label="Перемотка нигуна" />
+          <span id="pdfMiniDurTime" class="pdf-mini-time">0:00</span>
         </div>
       </div>
       <iframe id="pdfFrame" class="pdf-frame" src="" title="Встроенный просмотр PDF"></iframe>
@@ -257,7 +280,7 @@ _Автоматически собрано из ветки `main`: 2026-12-20 16
 
   <div id="atoToast" class="ato-toast" role="status" aria-live="polite"></div>
   <button type="button" id="scrollTopBtn" class="scroll-top-btn" aria-label="Наверх" title="Наверх">↑</button>
-  <script src="app.js?v=20261220-8"></script>
+  <script src="app.js?v=20261221-1"></script>
 </body>
 </html>
 
@@ -288,7 +311,13 @@ _Автоматически собрано из ветки `main`: 2026-12-20 16
       "src": "icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "icon-512-maskable.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }
@@ -298,7 +327,7 @@ _Автоматически собрано из ветки `main`: 2026-12-20 16
 ## Файл: `sw.js`
 
 ```javascript
-const STATIC_CACHE = "ato-static-v8";
+const STATIC_CACHE = "ato-static-v9";
 const DATA_CACHE = "ato-data-v1";
 const AUDIO_CACHE = "ato-audio-v1";
 const OFFLINE_CACHE = "ato-offline-v1";
@@ -307,12 +336,14 @@ const MAX_AUDIO_CACHE_ITEMS = 20;
 const APP_SHELL = [
   "./",
   "./index.html",
-  "./style.css?v=20261220-8",
-  "./app.js?v=20261220-8",
+  "./style.css?v=20261221-1",
+  "./app.js?v=20261221-1",
   "./data/quiz.json",
+  "./data/quote_cards/manifest.json",
   "./logo.png",
   "./icon-192.png",
   "./icon-512.png",
+  "./icon-512-maskable.png",
   "./manifest.json"
 ];
 

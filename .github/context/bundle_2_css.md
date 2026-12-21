@@ -1,5 +1,5 @@
 # КОНТЕКСТ 2 • СТИЛИ CSS (АТО • תשפ״ז)
-_Автоматически собрано из ветки `main`: 2026-12-20 16:51 UTC_
+_Автоматически собрано из ветки `main`: 2026-12-21 07:33 UTC_
 
 ---
 
@@ -4664,10 +4664,21 @@ body.player-open .ato-toast {
 [data-theme="dark"] .card-top,
 [data-theme="dark"] .legal-toolbar,
 [data-theme="dark"] .pdf-toolbar,
-[data-theme="dark"] .nigun-player-bar {
-  background-color: #081526;
+[data-theme="dark"] .nigun-player-bar,
+[data-theme="dark"] .patrons-header,
+[data-theme="dark"] .featured-issue-banner,
+[data-theme="dark"] .quiz-score-banner {
+  background: linear-gradient(135deg, #081526 0%, #0F2745 100%);
   border-color: #1E3E66;
   color: #E8F1FC;
+}
+
+[data-theme="dark"] .card.issue-card .card-top,
+[data-theme="dark"] .card.news-afisha .card-top,
+[data-theme="dark"] .card.news-release .card-top {
+  background: linear-gradient(90deg, #0D3A73 0%, #0284C7 100%);
+  border-color: #1E3E66;
+  color: #FFFFFF;
 }
 
 [data-theme="dark"] .daily-quote-box,
@@ -4920,7 +4931,7 @@ body.player-open .ato-toast {
   position: absolute;
   top: calc(100% + 0.45rem);
   right: 0;
-  min-width: 220px;
+  min-width: 236px;
   background-color: var(--bg-surface);
   border: 1.5px solid var(--border-subtle);
   border-radius: 12px;
@@ -5534,7 +5545,7 @@ body.player-open .ato-toast {
   .more-menu-popover {
     right: 0;
     left: auto;
-    min-width: 200px;
+    min-width: 236px;
   }
   .nigun-row {
     grid-template-columns: 34px 1fr auto;
@@ -5551,6 +5562,314 @@ body.player-open .ato-toast {
     grid-template-columns: 30px 1fr auto;
     gap: 0.5rem;
     padding: 0.6rem 0.65rem;
+  }
+}
+
+
+/* ================= МИНИ-ПЛЕЕР В ЧИТАЛКЕ, КАРТОЧКА МЫСЛИ ДНЯ И МЕСЯЦЫ 5787 ================= */
+.pdf-mini-player {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.55rem 1.15rem;
+  background-color: var(--bg-tint);
+  border-bottom: 1.5px solid var(--border-subtle);
+  color: var(--navy-deep);
+  flex: 0 0 auto;
+}
+
+.pdf-mini-play-btn {
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  border-radius: 50%;
+  border: none;
+  background: linear-gradient(135deg, var(--blue-accent) 0%, var(--blue-bright) 100%);
+  color: #FFFFFF;
+  font-size: 0.86rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 4px 12px rgba(10, 116, 218, 0.32);
+  transition: transform 0.18s ease;
+}
+
+.pdf-mini-play-btn:hover {
+  transform: scale(1.06);
+}
+
+.pdf-mini-meta {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  flex: 1 1 180px;
+}
+
+.pdf-mini-badge {
+  background-color: var(--navy-deep);
+  color: #FFFFFF;
+  font-family: 'Oswald', sans-serif;
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 0.16rem 0.5rem;
+  border-radius: 6px;
+  white-space: nowrap;
+}
+
+.pdf-mini-title {
+  font-family: 'Oswald', sans-serif;
+  font-size: 0.96rem;
+  color: var(--navy-deep);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pdf-mini-progress-wrap {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex: 1 1 190px;
+  max-width: 300px;
+}
+
+.pdf-mini-progress {
+  flex: 1;
+  min-width: 70px;
+  height: 5px;
+  accent-color: var(--blue-accent);
+  cursor: pointer;
+}
+
+.pdf-mini-time {
+  font-family: 'Oswald', sans-serif;
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  min-width: 32px;
+  text-align: center;
+}
+
+/* Превью JPEG-карточки «Мысль дня» */
+.quote-card-dialog {
+  max-width: 560px;
+}
+
+.quote-card-preview-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.quote-card-img-wrap {
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1.5px solid var(--border-subtle);
+  background-color: var(--bg-tint);
+  display: flex;
+  justify-content: center;
+}
+
+.quote-card-preview-img {
+  width: 100%;
+  max-height: 62vh;
+  object-fit: contain;
+  display: block;
+}
+
+.quote-card-preview-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  justify-content: center;
+}
+
+/* Компактный фильтр по месяцам 5787 внутри «Читать» */
+.month-chips-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.month-filter-label {
+  font-family: 'Oswald', sans-serif;
+  font-size: 0.82rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+  margin-right: 0.15rem;
+}
+
+[data-theme="sepia"] .pdf-mini-player {
+  background-color: #EFE4D1;
+  border-bottom-color: var(--border-subtle);
+  color: var(--text-main);
+}
+
+[data-theme="sepia"] .pdf-mini-title {
+  color: var(--text-main);
+}
+
+[data-theme="dark"] .pdf-mini-player {
+  background-color: #0D213A;
+  border-bottom-color: #1E3E66;
+  color: #E8F1FC;
+}
+
+[data-theme="dark"] .pdf-mini-badge {
+  background-color: #173861;
+  color: #7DD3FC;
+  border: 1px solid #29558A;
+}
+
+[data-theme="dark"] .pdf-mini-title {
+  color: #E8F1FC;
+}
+
+[data-theme="dark"] .pdf-mini-time,
+[data-theme="dark"] .month-filter-label {
+  color: #9CB4D1;
+}
+
+[data-theme="dark"] .pdf-mini-progress {
+  accent-color: #38BDF8;
+}
+
+[data-theme="dark"] .quote-card-img-wrap {
+  background-color: #081526;
+  border-color: #1E3E66;
+}
+
+[data-theme="dark"] .resume-nigun-pill,
+[data-theme="dark"] .ato-toast,
+[data-theme="dark"] .patron-row:first-child .patron-rank {
+  background: linear-gradient(135deg, #133157 0%, #173B69 100%);
+  border: 1px solid #38BDF8;
+  color: #BAE6FD;
+}
+
+[data-theme="dark"] .pdf-action-btn,
+[data-theme="dark"] .filter-btn.active,
+[data-theme="dark"] .quote-btn.primary:hover,
+[data-theme="dark"] .quiz-tg-btn:hover {
+  background: #0284C7;
+  border-color: #38BDF8;
+  color: #FFFFFF;
+}
+
+[data-theme="dark"] .quiz-progress-fill,
+[data-theme="dark"] .ato-preloader-bar-fill {
+  background: linear-gradient(90deg, #1D4ED8 0%, #38BDF8 100%);
+}
+
+/* Переключатель темы внутри выпадающего меню «Ещё» */
+.more-menu-divider {
+  height: 1px;
+  background-color: var(--border-subtle);
+  margin: 0.25rem 0.45rem;
+}
+
+.more-menu-theme-block {
+  padding: 0.35rem 0.55rem 0.45rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.38rem;
+}
+
+.more-menu-theme-label {
+  font-family: 'Oswald', sans-serif;
+  font-size: 0.76rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+}
+
+.more-theme-segmented {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.25rem;
+  background-color: var(--bg-tint);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  padding: 0.2rem;
+}
+
+.more-theme-btn {
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  padding: 0.34rem 0.35rem;
+  font-family: 'Inter', sans-serif;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.more-theme-btn:hover {
+  color: var(--navy-deep);
+}
+
+.more-theme-btn.active {
+  background-color: var(--bg-surface);
+  color: var(--navy-deep);
+  box-shadow: 0 2px 6px rgba(7, 22, 43, 0.1);
+}
+
+[data-theme="sepia"] .more-theme-segmented {
+  background-color: #EFE4D1;
+  border-color: var(--border-subtle);
+}
+
+[data-theme="sepia"] .more-theme-btn.active {
+  background-color: #FAF4E8;
+  color: var(--text-main);
+}
+
+[data-theme="dark"] .more-menu-divider {
+  background-color: #1E3E66;
+}
+
+[data-theme="dark"] .more-menu-theme-label,
+[data-theme="dark"] .more-theme-btn {
+  color: #9CB4D1;
+}
+
+[data-theme="dark"] .more-theme-btn:hover {
+  color: #E8F1FC;
+}
+
+[data-theme="dark"] .more-theme-segmented {
+  background-color: #081526;
+  border-color: #1E3E66;
+}
+
+[data-theme="dark"] .more-theme-btn.active {
+  background-color: #133157;
+  color: #BAE6FD;
+  box-shadow: none;
+}
+
+@media (max-width: 600px) {
+  .pdf-mini-player {
+    flex-wrap: wrap;
+    padding: 0.5rem 0.75rem;
+    gap: 0.45rem 0.65rem;
+  }
+  .pdf-mini-meta {
+    flex: 1 1 calc(100% - 48px);
+  }
+  .pdf-mini-progress-wrap {
+    flex: 1 1 100%;
+    max-width: none;
   }
 }
 
