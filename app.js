@@ -19,10 +19,12 @@ let allNigunim = [];
 let allPatrons = [];
 let allNews = [];
 let allQuotes = [];
+let quoteCardsByNormText = new Map();
 let currentQuoteIndex = 0;
 let currentMode = "HOME";
 let currentReadKind = "ARTICLES";
 let currentRubric = "ALL";
+let currentReadMonth = "ALL";
 let currentAuthor = "ALL";
 let currentNigunTab = "ALL"; // "ALL" | "PLAYLISTS" | "FAVORITES"
 let currentNigunCollection = "ALL";
@@ -170,7 +172,84 @@ function getEmbedPdfUrl(url) {
   return safe;
 }
 
-function openPdfReader(title, rawUrl, hashSlug) {
+let currentPdfAudioTrack = null;
+
+function resolveCanonicalTrack(title, rawAudioUrl, articleUrl = "") {
+  const safeAudio = sanitizeUrl(rawAudioUrl);
+  if (!safeAudio) return null;
+  const resolved = resolveAudioSrc(safeAudio);
+  const existing = allNigunim.find(n => resolveAudioSrc(n.audio) === resolved);
+  if (existing) return existing;
+  return {
+    key: `article-${safeAudio}`,
+    title: title || "Нигун месяца",
+    category: "Нигун к статье",
+    audio: safeAudio,
+    articleLink: articleUrl || ""
+  };
+}
+
+function resolveArticleAudioForReader(title, safeUrl, hashSlug, explicitAudioUrl = "") {
+  const explicitSafe = sanitizeUrl(explicitAudioUrl);
+  if (explicitSafe) {
+    return resolveCanonicalTrack(title, explicitSafe, safeUrl);
+  }
+  const cleanTitle = (title || "").toLowerCase().trim();
+  const articleIdMatch = String(hashSlug || "").match(/^article-(\d+)$/i);
+  const matchedById = articleIdMatch ? allArticles.find(a => a.id === parseInt(articleIdMatch[1], 10)) : null;
+  const matchedArticle = matchedById || allArticles.find(a => {
+    const aLink = sanitizeUrl(a.link);
+    if (safeUrl && aLink && aLink === safeUrl) return true;
+    return cleanTitle && (a.title || "").toLowerCase().trim() === cleanTitle;
+  });
+  if (matchedArticle && sanitizeUrl(matchedArticle.audio)) {
+    return resolveCanonicalTrack(matchedArticle.title || title, matchedArticle.audio, safeUrl);
+  }
+  const matchedNigun = allNigunim.find(n => {
+    const nArtLink = sanitizeUrl(n.articleLink);
+    if (safeUrl && nArtLink && nArtLink === safeUrl) return true;
+    return false;
+  });
+  return matchedNigun || null;
+}
+
+function syncPdfMiniPlayerUi() {
+  const bar = document.getElementById("pdfMiniPlayer");
+  if (!bar) return;
+  if (!currentPdfAudioTrack) {
+    bar.style.display = "none";
+    return;
+  }
+  bar.style.display = "flex";
+  const playBtn = document.getElementById("pdfMiniPlayBtn");
+  const titleEl = document.getElementById("pdfMiniTitle");
+  const progressEl = document.getElementById("pdfMiniProgress");
+  const curEl = document.getElementById("pdfMiniCurTime");
+  const durEl = document.getElementById("pdfMiniDurTime");
+
+  if (titleEl) titleEl.textContent = currentPdfAudioTrack.title || "Нигун к статье";
+
+  const isThisTrackActive = Boolean(currentTrackKey && currentTrackKey === currentPdfAudioTrack.key);
+  if (playBtn) {
+    playBtn.textContent = isThisTrackActive && !nigunAudio.paused ? "❚❚" : "▶";
+  }
+
+  if (isThisTrackActive && isFinite(nigunAudio.duration) && nigunAudio.duration > 0) {
+    if (progressEl) progressEl.value = String((nigunAudio.currentTime / nigunAudio.duration) * 100);
+    if (curEl) curEl.textContent = formatAudioTime(nigunAudio.currentTime);
+    if (durEl) durEl.textContent = formatAudioTime(nigunAudio.duration);
+  } else if (isThisTrackActive) {
+    if (progressEl) progressEl.value = "0";
+    if (curEl) curEl.textContent = "0:00";
+    if (durEl) durEl.textContent = "...";
+  } else {
+    if (progressEl) progressEl.value = "0";
+    if (curEl) curEl.textContent = "0:00";
+    if (durEl) durEl.textContent = "0:00";
+  }
+}
+
+function openPdfReader(title, rawUrl, hashSlug, explicitAudioUrl = "") {
   const safeUrl = sanitizeUrl(rawUrl);
   if (!safeUrl) return;
 
@@ -193,6 +272,9 @@ function openPdfReader(title, rawUrl, hashSlug) {
   frameEl.src = getEmbedPdfUrl(safeUrl);
   if (copyBtn) copyBtn.textContent = "Скопировать ссылку";
 
+  currentPdfAudioTrack = resolveArticleAudioForReader(title, safeUrl, hashSlug, explicitAudioUrl);
+  syncPdfMiniPlayerUi();
+
   modal.classList.add("open");
   document.body.style.overflow = "hidden";
 }
@@ -202,6 +284,8 @@ function closePdfReader() {
   const frameEl = document.getElementById("pdfFrame");
   modal.classList.remove("open");
   frameEl.src = "";
+  currentPdfAudioTrack = null;
+  syncPdfMiniPlayerUi();
   document.body.style.overflow = "";
 
   if (window.location.hash && /^#(issue|article)-/i.test(window.location.hash)) {
@@ -459,6 +543,119 @@ function setActiveButton(targetBtn) {
   }
 }
 
+const HEBREW_ARCHIVE_MONTHS = [
+  {
+    id: "tishrei",
+    label: "Тишрей",
+    ascii: [/\btishrei\b/i, /\byom\s*kippur\b/i, /\bsukkot\b/i, /\brosh\s*hashanah\b/i],
+    cyr: ["тишре", "йом кипур", "суккот", "рош а-шана", "рош ашана"]
+  },
+  {
+    id: "cheshvan",
+    label: "Хешван",
+    ascii: [/\bcheshvan\b/i, /\bheshvan\b/i, /\bnoach\b/i, /\bvayera\b/i, /\bchayei\s*sara\b/i, /\btoldot\b/i],
+    cyr: ["хешван", "ноах", "ваера", "хаей сара", "толдот"]
+  },
+  {
+    id: "kislev",
+    label: "Кислев",
+    ascii: [/\bkislev\b/i, /\bchanukah\b/i, /\bvayetzei\b/i, /\bvayishlach\b/i, /\bvayeshev\b/i],
+    cyr: ["кислев", "ханук", "вайеце", "ваишлах", "вайешев"]
+  },
+  {
+    id: "tevet",
+    label: "Тевет",
+    ascii: [/\btevet\b/i, /\bmiketz\b/i, /\bvayigash\b/i, /\bvayechi\b/i],
+    cyr: ["тевет", "микец", "вайигаш", "ваехи"]
+  },
+  {
+    id: "shevat",
+    label: "Шват",
+    ascii: [/\bshevat\b/i],
+    cyr: ["шват"]
+  },
+  {
+    id: "adar",
+    label: "Адар",
+    ascii: [/\badar\b/i, /\bpurim\b/i],
+    cyr: ["адар", "пурим"]
+  },
+  {
+    id: "nisan",
+    label: "Нисан",
+    ascii: [/\bnisan\b/i, /\bpesach\b/i],
+    cyr: ["нисан", "пейсах", "песах"]
+  },
+  {
+    id: "iyyar",
+    label: "Ияр",
+    ascii: [/\biyyar\b/i, /\blag\s*baomer\b/i],
+    cyr: ["ияр", "лаг ба-омер"]
+  },
+  {
+    id: "sivan",
+    label: "Сиван",
+    ascii: [/\bsivan\b/i, /\bshavuot\b/i],
+    cyr: ["сиван", "шавуот"]
+  },
+  {
+    id: "tamuz",
+    label: "Тамуз",
+    ascii: [/\btamuz\b/i],
+    cyr: ["тамуз"]
+  },
+  {
+    id: "av",
+    label: "Ав",
+    ascii: [/\bav\b/i],
+    cyr: ["месяц ав", "ав 57"]
+  },
+  {
+    id: "elul",
+    label: "Элул",
+    ascii: [/\belul\b/i],
+    cyr: ["элул"]
+  }
+];
+
+function matchMonthInText(rawText) {
+  const txt = String(rawText || "").toLowerCase().trim();
+  if (!txt) return "";
+  for (const m of HEBREW_ARCHIVE_MONTHS) {
+    if (m.ascii.some(re => re.test(txt))) return m.id;
+    for (const kw of m.cyr) {
+      const idx = txt.indexOf(kw);
+      if (idx === -1) continue;
+      const before = idx > 0 ? txt[idx - 1] : " ";
+      if (!/[а-яёa-z]/i.test(before)) return m.id;
+    }
+  }
+  return "";
+}
+
+function getItemHebrewMonthId(item, isIssue) {
+  if (!item) return "";
+  const candidates = isIssue
+    ? [item.calendarTags, item.period, item.title, item.desc]
+    : [item.calendarTags, item.title, item.desc];
+  for (const field of candidates) {
+    const matched = matchMonthInText(field);
+    if (matched) return matched;
+  }
+  return "";
+}
+
+function getAvailableReadMonths(items, isIssue) {
+  const counts = new Map();
+  items.forEach(item => {
+    const mId = getItemHebrewMonthId(item, isIssue);
+    if (mId) counts.set(mId, (counts.get(mId) || 0) + 1);
+  });
+  return HEBREW_ARCHIVE_MONTHS
+    .filter(m => (counts.get(m.id) || 0) > 0)
+    .map(m => ({ id: m.id, label: m.label, count: counts.get(m.id) || 0 }));
+}
+
 function navigateToMode(mode, opts = {}) {
   let targetMode = mode || "HOME";
   if (targetMode === "ARTICLES") {
@@ -474,6 +671,7 @@ function navigateToMode(mode, opts = {}) {
   if (targetMode === "READ") {
     if (opts.readKind) currentReadKind = opts.readKind;
     if (opts.rubric !== undefined) currentRubric = opts.rubric;
+    if (opts.month !== undefined) currentReadMonth = opts.month;
     if (opts.author !== undefined) currentAuthor = opts.author;
     if (opts.calendarFilter !== undefined) currentCalendarFilter = opts.calendarFilter;
     if (!opts.keepAuthorHash && currentAuthor === "ALL" && window.location.hash && /^#author-/i.test(window.location.hash)) {
@@ -535,6 +733,49 @@ function renderRubricSubBar(articles) {
   });
   subBar.appendChild(modeSwitch);
 
+  const activeItems = currentReadKind === "ISSUES" ? allIssues : articles;
+  const availableMonths = getAvailableReadMonths(activeItems, currentReadKind === "ISSUES");
+  if (currentReadMonth !== "ALL" && !availableMonths.some(m => m.id === currentReadMonth)) {
+    currentReadMonth = "ALL";
+  }
+
+  if (availableMonths.length > 0) {
+    const monthRow = document.createElement("div");
+    monthRow.className = "month-chips-row";
+    monthRow.setAttribute("aria-label", "Архив по месяцам 5787");
+
+    const monthLbl = document.createElement("span");
+    monthLbl.className = "month-filter-label";
+    monthLbl.textContent = "5787:";
+    monthRow.appendChild(monthLbl);
+
+    const allMonthBtn = document.createElement("button");
+    allMonthBtn.type = "button";
+    allMonthBtn.className = currentReadMonth === "ALL" ? "sub-btn active" : "sub-btn";
+    allMonthBtn.textContent = "Все";
+    allMonthBtn.onclick = () => {
+      currentReadMonth = "ALL";
+      renderRubricSubBar(articles);
+      renderContent();
+    };
+    monthRow.appendChild(allMonthBtn);
+
+    availableMonths.forEach(m => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = currentReadMonth === m.id ? "sub-btn active" : "sub-btn";
+      btn.textContent = m.label;
+      btn.onclick = () => {
+        currentReadMonth = m.id;
+        renderRubricSubBar(articles);
+        renderContent();
+      };
+      monthRow.appendChild(btn);
+    });
+
+    subBar.appendChild(monthRow);
+  }
+
   if (currentReadKind !== "ARTICLES") return;
 
   const filtersRow = document.createElement("div");
@@ -579,7 +820,7 @@ function setupFilters(articles) {
     btn.onclick = () => {
       const m = btn.dataset.mode;
       if (m === "READ") {
-        navigateToMode("READ", { rubric: "ALL", author: "ALL", calendarFilter: null });
+        navigateToMode("READ", { rubric: "ALL", month: "ALL", author: "ALL", calendarFilter: null });
       } else if (m === "NIGUNIM") {
         navigateToMode("NIGUNIM", { nigunTab: "ALL", resetNigunFilter: true });
       } else {
@@ -787,12 +1028,15 @@ function buildOfflineTargetUrls() {
   const urls = [
     "./",
     "./index.html",
-    "./style.css?v=20261220-7",
-    "./app.js?v=20261220-7",
+    "./style.css?v=20261221-1",
+    "./app.js?v=20261221-1",
     "./data/quiz.json",
+    "./data/quote_cards/manifest.json",
     "./logo.png",
     "./icon-192.png",
     "./icon-512.png",
+    "./icon-512-maskable.png",
+    "./og-preview.png",
     "./manifest.json",
     ARTICLES_CSV_URL,
     ISSUES_CSV_URL,
@@ -1250,6 +1494,233 @@ function escapeQuoteHtml(value) {
     .replace(/'/g, "&#39;");
 }
 
+function normalizeQuoteMatchText(raw) {
+  return String(raw || "")
+    .toLowerCase()
+    .replace(/[«»"„“'’—–\-.,:;!?()\s]+/g, " ")
+    .trim();
+}
+
+async function loadQuoteCardsManifest() {
+  let parsed = null;
+  try {
+    const res = await fetch("./data/quote_cards/manifest.json");
+    if (res.ok) {
+      parsed = await res.json();
+      writeJsonStorage("ato_cache_quote_cards_manifest", parsed);
+    }
+  } catch (_) {}
+
+  if (!parsed) {
+    parsed = readJsonStorage("ato_cache_quote_cards_manifest", null);
+  }
+  const items = Array.isArray(parsed?.items) ? parsed.items : [];
+  quoteCardsByNormText = new Map();
+  items.forEach(entry => {
+    if (!entry || !entry.id) return;
+    const norm = normalizeQuoteMatchText(entry.text);
+    if (norm && !quoteCardsByNormText.has(norm)) {
+      quoteCardsByNormText.set(norm, {
+        ...entry,
+        localUrl: `./data/quote_cards/${entry.id}.jpg`,
+      });
+    }
+  });
+  updateDailyQuoteCardButton();
+}
+
+function findQuoteCardForItem(item) {
+  if (!item || quoteCardsByNormText.size === 0) return null;
+  const norm = normalizeQuoteMatchText(item.text);
+  if (!norm) return null;
+  if (quoteCardsByNormText.has(norm)) {
+    return quoteCardsByNormText.get(norm);
+  }
+  const prefix = norm.slice(0, 48);
+  if (prefix.length >= 24) {
+    for (const [k, card] of quoteCardsByNormText.entries()) {
+      if (k.startsWith(prefix) || norm.startsWith(k.slice(0, 48))) {
+        return card;
+      }
+    }
+  }
+  return null;
+}
+
+function ensureQuoteCardPreviewModal() {
+  let modal = document.getElementById("quoteCardPreviewModal");
+  if (modal) return modal;
+
+  modal = document.createElement("div");
+  modal.id = "quoteCardPreviewModal";
+  modal.className = "auth-modal quote-card-modal";
+  modal.setAttribute("role", "dialog");
+  modal.setAttribute("aria-modal", "true");
+  modal.setAttribute("aria-labelledby", "quoteCardPreviewTitle");
+  modal.innerHTML = `
+    <div class="auth-dialog quote-card-dialog">
+      <div class="legal-toolbar">
+        <div class="legal-title-wrap">
+          <span class="diamond"></span>
+          <h2 class="legal-title" id="quoteCardPreviewTitle">Карточка «Мысль дня»</h2>
+        </div>
+        <button type="button" id="quoteCardPreviewCloseBtn" class="pdf-close-btn" aria-label="Закрыть окно">✕</button>
+      </div>
+      <div class="auth-body quote-card-preview-body" id="quoteCardPreviewBody"></div>
+    </div>
+  `;
+  document.body.appendChild(modal);
+
+  const closePreview = () => {
+    modal.classList.remove("open");
+    document.body.style.overflow = "";
+  };
+  modal.querySelector("#quoteCardPreviewCloseBtn")?.addEventListener("click", closePreview);
+  modal.addEventListener("click", (e) => {
+    if (e.target === modal) closePreview();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && modal.classList.contains("open")) closePreview();
+  });
+  return modal;
+}
+
+async function downloadQuoteCardImage(card) {
+  const filename = `ato-mysl-dnya-${card.id}.jpg`;
+  try {
+    const resp = await fetch(card.localUrl);
+    if (!resp.ok) throw new Error("fetch_failed");
+    const blob = await resp.blob();
+    const objUrl = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = objUrl;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(objUrl), 4000);
+    showAtoToast("Карточка скачана ✓");
+  } catch (_) {
+    window.open(card.localUrl, "_blank", "noopener,noreferrer");
+  }
+}
+
+function openQuoteCardPreviewModal(card, quoteItem) {
+  const modal = ensureQuoteCardPreviewModal();
+  const bodyEl = modal.querySelector("#quoteCardPreviewBody");
+  bodyEl.innerHTML = "";
+
+  const imgWrap = document.createElement("div");
+  imgWrap.className = "quote-card-img-wrap";
+  const img = document.createElement("img");
+  img.src = card.localUrl;
+  img.alt = quoteItem?.source ? `Мысль дня — ${quoteItem.source}` : "Карточка «Мысль дня»";
+  img.className = "quote-card-preview-img";
+  imgWrap.appendChild(img);
+
+  const actions = document.createElement("div");
+  actions.className = "quote-card-preview-actions";
+
+  const dlBtn = document.createElement("button");
+  dlBtn.type = "button";
+  dlBtn.className = "quote-btn primary";
+  dlBtn.textContent = "⬇ Скачать картинку (JPEG)";
+  dlBtn.onclick = () => downloadQuoteCardImage(card);
+  actions.appendChild(dlBtn);
+
+  if (typeof navigator.share === "function" && typeof navigator.canShare === "function") {
+    const shareFileBtn = document.createElement("button");
+    shareFileBtn.type = "button";
+    shareFileBtn.className = "quote-btn";
+    shareFileBtn.textContent = "Поделиться файлом";
+    shareFileBtn.onclick = async () => {
+      try {
+        const resp = await fetch(card.localUrl);
+        const blob = await resp.blob();
+        const file = new File([blob], `ato-mysl-dnya-${card.id}.jpg`, { type: "image/jpeg" });
+        if (navigator.canShare({ files: [file] })) {
+          await navigator.share({
+            files: [file],
+            title: "Мысль дня • Сообщество АТО",
+            text: quoteItem?.source || "Сообщество АТО • Москва",
+          });
+          return;
+        }
+      } catch (err) {
+        if (err && err.name === "AbortError") return;
+      }
+      downloadQuoteCardImage(card);
+    };
+    actions.appendChild(shareFileBtn);
+  }
+
+  bodyEl.append(imgWrap, actions);
+  modal.classList.add("open");
+  document.body.style.overflow = "hidden";
+}
+
+async function handleQuoteCardAction(card, quoteItem, btnEl) {
+  const isMobileShare = (
+    /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || "") ||
+    (typeof window.matchMedia === "function" && window.matchMedia("(max-width: 768px)").matches)
+  ) && typeof navigator.share === "function" && typeof navigator.canShare === "function";
+
+  if (isMobileShare) {
+    const orig = btnEl.textContent;
+    btnEl.disabled = true;
+    btnEl.textContent = "Готовим...";
+    try {
+      const resp = await fetch(card.localUrl);
+      if (!resp.ok) throw new Error("card_fetch_failed");
+      const blob = await resp.blob();
+      const file = new File([blob], `ato-mysl-dnya-${card.id}.jpg`, { type: "image/jpeg" });
+      if (navigator.canShare({ files: [file] })) {
+        await navigator.share({
+          files: [file],
+          title: "Мысль дня • Сообщество АТО",
+          text: quoteItem?.source ? `${quoteItem.source} • Сообщество АТО` : "Сообщество АТО",
+        });
+        return;
+      }
+    } catch (err) {
+      if (err && err.name === "AbortError") return;
+    } finally {
+      btnEl.disabled = false;
+      btnEl.textContent = orig;
+    }
+  }
+
+  openQuoteCardPreviewModal(card, quoteItem);
+}
+
+function updateDailyQuoteCardButton() {
+  const actionsEl = document.getElementById("dailyQuoteActions");
+  if (!actionsEl || allQuotes.length === 0) return;
+  const item = allQuotes[currentQuoteIndex];
+  if (!item) return;
+
+  const oldBtn = document.getElementById("quoteCardShareBtn");
+  if (oldBtn) oldBtn.remove();
+
+  const matchedCard = findQuoteCardForItem(item);
+  if (!matchedCard) return;
+
+  const cardBtn = document.createElement("button");
+  cardBtn.type = "button";
+  cardBtn.id = "quoteCardShareBtn";
+  cardBtn.className = "quote-btn";
+  cardBtn.textContent = "🖼 Картинка";
+  cardBtn.title = "Открыть и поделиться карточкой «Мысль дня»";
+  cardBtn.onclick = () => handleQuoteCardAction(matchedCard, item, cardBtn);
+
+  const shareTextBtn = actionsEl.querySelector('[data-quote-share="text"]');
+  if (shareTextBtn && shareTextBtn.nextSibling) {
+    actionsEl.insertBefore(cardBtn, shareTextBtn.nextSibling);
+  } else {
+    actionsEl.appendChild(cardBtn);
+  }
+}
+
 function renderDailyQuote(excludeCurrent = false, forcedIndex = null) {
   const slot = document.getElementById("dailyQuoteSlot");
   if (!slot || allQuotes.length === 0) return;
@@ -1310,7 +1781,7 @@ function renderDailyQuote(excludeCurrent = false, forcedIndex = null) {
     readBtn.className = "quote-btn primary";
     readBtn.textContent = "Читать статью →";
     const slug = item.articleId ? `article-${item.articleId}` : "";
-    readBtn.onclick = () => openPdfReader(item.title || item.source, item.link, slug);
+    readBtn.onclick = () => openPdfReader(item.title || item.source, item.link, slug, item.audio || "");
     actionsEl.appendChild(readBtn);
   }
 
@@ -1319,13 +1790,14 @@ function renderDailyQuote(excludeCurrent = false, forcedIndex = null) {
     audioBtn.type = "button";
     audioBtn.className = "quote-btn";
     audioBtn.textContent = "Слушать ♫";
-    audioBtn.onclick = () => window.open(sanitizeUrl(item.audio), "_blank", "noopener,noreferrer");
+    audioBtn.onclick = () => openNigunPlayer(item.title || item.source, item.audio);
     actionsEl.appendChild(audioBtn);
   }
 
   const shareBtn = document.createElement("button");
   shareBtn.type = "button";
   shareBtn.className = "quote-btn";
+  shareBtn.dataset.quoteShare = "text";
   shareBtn.textContent = "Поделиться цитатой";
   shareBtn.onclick = async () => {
     const shareText = `«${item.text.replace(/^[«"]|[»"]$/g, "")}»\n\n— ${item.source} (Сообщество АТО • Москва)\nОткрыть цитату на сайте: ${quoteShareUrl}`;
@@ -1338,6 +1810,8 @@ function renderDailyQuote(excludeCurrent = false, forcedIndex = null) {
     }
   };
   actionsEl.appendChild(shareBtn);
+
+  updateDailyQuoteCardButton();
 
   if (allQuotes.length > 1) {
     const prevBtn = document.createElement("button");
@@ -1640,7 +2114,7 @@ const resolvedArticle = resolveNigunArticle(track);
     }
   }
 
-  if (track.id) {
+  if (track.id && !document.getElementById("pdfModal")?.classList.contains("open")) {
     history.replaceState(null, "", `#nigun-${track.id}`);
   }
 
@@ -1650,17 +2124,20 @@ const resolvedArticle = resolveNigunArticle(track);
       playBtn.textContent = "❚❚";
       updateActiveTrackHighlight();
       syncMediaSessionPlaybackState();
+      syncPdfMiniPlayerUi();
     })
     .catch(() => {
       playBtn.textContent = "▶";
       durTimeEl.textContent = "Ошибка файла";
       updateActiveTrackHighlight();
       syncMediaSessionPlaybackState();
+      syncPdfMiniPlayerUi();
     });
 
   bar.classList.add("open");
   document.body.classList.add("player-open");
   updateActiveTrackHighlight();
+  syncPdfMiniPlayerUi();
 }
 
 function playNigunFromList(track, list) {
@@ -1671,14 +2148,10 @@ function playNigunFromList(track, list) {
 }
 
 function openNigunPlayer(title, rawAudioUrl) {
-  const singleTrack = {
-    key: `article-${rawAudioUrl}`,
-    title: title || "Нигун месяца",
-    category: "Нигун к статье",
-    audio: rawAudioUrl,
-    articleLink: ""
-  };
-  playNigunFromList(singleTrack, [singleTrack]);
+  const track = resolveCanonicalTrack(title, rawAudioUrl);
+  if (!track) return;
+  const list = allNigunim.includes(track) ? allNigunim : [track];
+  playNigunFromList(track, list);
 }
 
 function playNextTrack(autoTriggered = false) {
@@ -1767,6 +2240,41 @@ if (playPauseBtn) {
       playPauseBtn.textContent = "▶";
     }
     updateActiveTrackHighlight();
+    syncPdfMiniPlayerUi();
+  });
+}
+
+const pdfMiniPlayBtn = document.getElementById("pdfMiniPlayBtn");
+const pdfMiniProgress = document.getElementById("pdfMiniProgress");
+
+if (pdfMiniPlayBtn) {
+  pdfMiniPlayBtn.addEventListener("click", () => {
+    if (!currentPdfAudioTrack) return;
+    if (currentTrackKey === currentPdfAudioTrack.key && nigunAudio.src) {
+      if (nigunAudio.paused) {
+        nigunAudio.play();
+        if (playPauseBtn) playPauseBtn.textContent = "❚❚";
+      } else {
+        nigunAudio.pause();
+        if (playPauseBtn) playPauseBtn.textContent = "▶";
+      }
+      updateActiveTrackHighlight();
+      syncMediaSessionPlaybackState();
+      syncPdfMiniPlayerUi();
+    } else {
+      const list = allNigunim.includes(currentPdfAudioTrack) ? allNigunim : [currentPdfAudioTrack];
+      playNigunFromList(currentPdfAudioTrack, list);
+    }
+  });
+}
+
+if (pdfMiniProgress) {
+  pdfMiniProgress.addEventListener("input", () => {
+    if (!currentPdfAudioTrack || currentTrackKey !== currentPdfAudioTrack.key) return;
+    if (isFinite(nigunAudio.duration) && nigunAudio.duration > 0) {
+      nigunAudio.currentTime = (parseFloat(pdfMiniProgress.value) / 100) * nigunAudio.duration;
+      syncPdfMiniPlayerUi();
+    }
   });
 }
 
@@ -1807,6 +2315,7 @@ nigunAudio.addEventListener("timeupdate", () => {
   progressSlider.value = (nigunAudio.currentTime / nigunAudio.duration) * 100;
   curTimeLabel.textContent = formatAudioTime(nigunAudio.currentTime);
   durTimeLabel.textContent = formatAudioTime(nigunAudio.duration);
+  syncPdfMiniPlayerUi();
   if (currentTrackObject && Math.abs(nigunAudio.currentTime - lastSavedAudioTime) >= 3) {
     lastSavedAudioTime = nigunAudio.currentTime;
     saveLastNigunState(currentTrackObject, nigunAudio.currentTime, nigunAudio.duration);
@@ -1820,11 +2329,16 @@ nigunAudio.addEventListener("loadedmetadata", () => {
   }
   curTimeLabel.textContent = formatAudioTime(nigunAudio.currentTime);
   durTimeLabel.textContent = formatAudioTime(nigunAudio.duration);
+  syncPdfMiniPlayerUi();
 });
 
-nigunAudio.addEventListener("play", syncMediaSessionPlaybackState);
+nigunAudio.addEventListener("play", () => {
+  syncMediaSessionPlaybackState();
+  syncPdfMiniPlayerUi();
+});
 nigunAudio.addEventListener("pause", () => {
   syncMediaSessionPlaybackState();
+  syncPdfMiniPlayerUi();
   if (currentTrackObject && isFinite(nigunAudio.currentTime)) {
     saveLastNigunState(currentTrackObject, nigunAudio.currentTime, nigunAudio.duration);
   }
@@ -1833,6 +2347,7 @@ nigunAudio.addEventListener("pause", () => {
 nigunAudio.addEventListener("ended", () => {
   syncMediaSessionPlaybackState();
   playNextTrack(true);
+  syncPdfMiniPlayerUi();
 });
 
 window.addEventListener("pagehide", () => {
@@ -2743,12 +3258,13 @@ function buildCardElement(item, isIssue, animIndex) {
   actionsRow.className = "card-footer-actions";
 
   const safeLink = sanitizeUrl(item.link);
+  const safeAudio = !isIssue ? sanitizeUrl(item.audio) : "";
   if (safeLink) {
     const readBtn = document.createElement("button");
     readBtn.type = "button";
     readBtn.className = "read-btn";
     readBtn.textContent = isIssue ? "Читать выпуск →" : "Читать →";
-    readBtn.onclick = () => openPdfReader(item.title, safeLink, slug);
+    readBtn.onclick = () => openPdfReader(item.title, safeLink, slug, safeAudio);
     actionsRow.appendChild(readBtn);
   } else {
     const stubEl = document.createElement("span");
@@ -2760,7 +3276,6 @@ function buildCardElement(item, isIssue, animIndex) {
   const iconCluster = document.createElement("div");
   iconCluster.className = "card-icon-actions";
 
-  const safeAudio = !isIssue ? sanitizeUrl(item.audio) : "";
   if (safeAudio) {
     const listenBtn = document.createElement("button");
     listenBtn.type = "button";
@@ -3207,11 +3722,13 @@ function renderContent() {
 
   if (currentMode === "READ" && currentReadKind === "ISSUES") {
     const filteredIssues = allIssues.filter(item => {
-      return !query ||
+      const matchMonth = currentReadMonth === "ALL" || getItemHebrewMonthId(item, true) === currentReadMonth;
+      const matchQuery = !query ||
         item.title.toLowerCase().includes(query) ||
         item.type.toLowerCase().includes(query) ||
         item.period.toLowerCase().includes(query) ||
         item.desc.toLowerCase().includes(query);
+      return matchMonth && matchQuery;
     });
 
     if (filteredIssues.length === 0) {
@@ -3230,13 +3747,14 @@ function renderContent() {
   const filtered = allArticles.filter(item => {
     const matchRubric = currentRubric === "ALL"
       || (currentRubric === "FAVORITES" ? isArticleBookmarked(item) : item.rubric === currentRubric);
+    const matchMonth = currentReadMonth === "ALL" || getItemHebrewMonthId(item, false) === currentReadMonth;
     const matchAuthor = currentAuthor === "ALL" || item.author === currentAuthor;
     const matchCalendar = !currentCalendarFilter || currentCalendarFilter.keys.has(`article-${item.id}`);
     const matchQuery = !query ||
       item.title.toLowerCase().includes(query) ||
       item.author.toLowerCase().includes(query) ||
       item.desc.toLowerCase().includes(query);
-    return matchRubric && matchAuthor && matchCalendar && matchQuery;
+    return matchRubric && matchMonth && matchAuthor && matchCalendar && matchQuery;
   });
 
   area.innerHTML = "";
@@ -3459,6 +3977,7 @@ allQuotes = buildQuotesPool(manualQuotes, allArticles);
     renderFeaturedIssue();
     renderCalendarContextWidget();
     renderDailyQuote();
+    loadQuoteCardsManifest();
     renderResumeNigunBanner();
     setupFilters(allArticles);
     renderContent();
@@ -4546,7 +5065,10 @@ const authState = {
 function getUserSettings() {
   const saved = readJsonStorage(USER_SETTINGS_STORAGE_KEY, null);
   const fontSize = FONT_SCALE_OPTIONS.some(o => o.id === saved?.font_size) ? saved.font_size : "normal";
-  const theme = THEME_OPTIONS.some(o => o.id === saved?.theme) ? saved.theme : "light";
+  const queryTheme = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("theme") : "";
+  const theme = THEME_OPTIONS.some(o => o.id === queryTheme)
+    ? queryTheme
+    : (THEME_OPTIONS.some(o => o.id === saved?.theme) ? saved.theme : "light");
   return {
     show_in_leaderboard: saved && typeof saved.show_in_leaderboard === "boolean" ? saved.show_in_leaderboard : true,
     show_streak_in_header: saved && typeof saved.show_streak_in_header === "boolean" ? saved.show_streak_in_header : true,

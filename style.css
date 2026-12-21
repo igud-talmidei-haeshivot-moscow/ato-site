@@ -4656,10 +4656,21 @@ body.player-open .ato-toast {
 [data-theme="dark"] .card-top,
 [data-theme="dark"] .legal-toolbar,
 [data-theme="dark"] .pdf-toolbar,
-[data-theme="dark"] .nigun-player-bar {
-  background-color: #081526;
+[data-theme="dark"] .nigun-player-bar,
+[data-theme="dark"] .patrons-header,
+[data-theme="dark"] .featured-issue-banner,
+[data-theme="dark"] .quiz-score-banner {
+  background: linear-gradient(135deg, #081526 0%, #0F2745 100%);
   border-color: #1E3E66;
   color: #E8F1FC;
+}
+
+[data-theme="dark"] .card.issue-card .card-top,
+[data-theme="dark"] .card.news-afisha .card-top,
+[data-theme="dark"] .card.news-release .card-top {
+  background: linear-gradient(90deg, #0D3A73 0%, #0284C7 100%);
+  border-color: #1E3E66;
+  color: #FFFFFF;
 }
 
 [data-theme="dark"] .daily-quote-box,
@@ -5543,5 +5554,223 @@ body.player-open .ato-toast {
     grid-template-columns: 30px 1fr auto;
     gap: 0.5rem;
     padding: 0.6rem 0.65rem;
+  }
+}
+
+
+/* ================= МИНИ-ПЛЕЕР В ЧИТАЛКЕ, КАРТОЧКА МЫСЛИ ДНЯ И МЕСЯЦЫ 5787 ================= */
+.pdf-mini-player {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.55rem 1.15rem;
+  background-color: var(--bg-tint);
+  border-bottom: 1.5px solid var(--border-subtle);
+  color: var(--navy-deep);
+  flex: 0 0 auto;
+}
+
+.pdf-mini-play-btn {
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  border-radius: 50%;
+  border: none;
+  background: linear-gradient(135deg, var(--blue-accent) 0%, var(--blue-bright) 100%);
+  color: #FFFFFF;
+  font-size: 0.86rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 4px 12px rgba(10, 116, 218, 0.32);
+  transition: transform 0.18s ease;
+}
+
+.pdf-mini-play-btn:hover {
+  transform: scale(1.06);
+}
+
+.pdf-mini-meta {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  flex: 1 1 180px;
+}
+
+.pdf-mini-badge {
+  background-color: var(--navy-deep);
+  color: #FFFFFF;
+  font-family: 'Oswald', sans-serif;
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 0.16rem 0.5rem;
+  border-radius: 6px;
+  white-space: nowrap;
+}
+
+.pdf-mini-title {
+  font-family: 'Oswald', sans-serif;
+  font-size: 0.96rem;
+  color: var(--navy-deep);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pdf-mini-progress-wrap {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex: 1 1 190px;
+  max-width: 300px;
+}
+
+.pdf-mini-progress {
+  flex: 1;
+  min-width: 70px;
+  height: 5px;
+  accent-color: var(--blue-accent);
+  cursor: pointer;
+}
+
+.pdf-mini-time {
+  font-family: 'Oswald', sans-serif;
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  min-width: 32px;
+  text-align: center;
+}
+
+/* Превью JPEG-карточки «Мысль дня» */
+.quote-card-dialog {
+  max-width: 560px;
+}
+
+.quote-card-preview-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.quote-card-img-wrap {
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1.5px solid var(--border-subtle);
+  background-color: var(--bg-tint);
+  display: flex;
+  justify-content: center;
+}
+
+.quote-card-preview-img {
+  width: 100%;
+  max-height: 62vh;
+  object-fit: contain;
+  display: block;
+}
+
+.quote-card-preview-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  justify-content: center;
+}
+
+/* Компактный фильтр по месяцам 5787 внутри «Читать» */
+.month-chips-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.month-filter-label {
+  font-family: 'Oswald', sans-serif;
+  font-size: 0.82rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+  margin-right: 0.15rem;
+}
+
+[data-theme="sepia"] .pdf-mini-player {
+  background-color: #EFE4D1;
+  border-bottom-color: var(--border-subtle);
+  color: var(--text-main);
+}
+
+[data-theme="sepia"] .pdf-mini-title {
+  color: var(--text-main);
+}
+
+[data-theme="dark"] .pdf-mini-player {
+  background-color: #0D213A;
+  border-bottom-color: #1E3E66;
+  color: #E8F1FC;
+}
+
+[data-theme="dark"] .pdf-mini-badge {
+  background-color: #173861;
+  color: #7DD3FC;
+  border: 1px solid #29558A;
+}
+
+[data-theme="dark"] .pdf-mini-title {
+  color: #E8F1FC;
+}
+
+[data-theme="dark"] .pdf-mini-time,
+[data-theme="dark"] .month-filter-label {
+  color: #9CB4D1;
+}
+
+[data-theme="dark"] .pdf-mini-progress {
+  accent-color: #38BDF8;
+}
+
+[data-theme="dark"] .quote-card-img-wrap {
+  background-color: #081526;
+  border-color: #1E3E66;
+}
+
+[data-theme="dark"] .resume-nigun-pill,
+[data-theme="dark"] .ato-toast,
+[data-theme="dark"] .patron-row:first-child .patron-rank {
+  background: linear-gradient(135deg, #133157 0%, #173B69 100%);
+  border: 1px solid #38BDF8;
+  color: #BAE6FD;
+}
+
+[data-theme="dark"] .pdf-action-btn,
+[data-theme="dark"] .filter-btn.active,
+[data-theme="dark"] .quote-btn.primary:hover,
+[data-theme="dark"] .quiz-tg-btn:hover {
+  background: #0284C7;
+  border-color: #38BDF8;
+  color: #FFFFFF;
+}
+
+[data-theme="dark"] .quiz-progress-fill,
+[data-theme="dark"] .ato-preloader-bar-fill {
+  background: linear-gradient(90deg, #1D4ED8 0%, #38BDF8 100%);
+}
+
+@media (max-width: 600px) {
+  .pdf-mini-player {
+    flex-wrap: wrap;
+    padding: 0.5rem 0.75rem;
+    gap: 0.45rem 0.65rem;
+  }
+  .pdf-mini-meta {
+    flex: 1 1 calc(100% - 48px);
+  }
+  .pdf-mini-progress-wrap {
+    flex: 1 1 100%;
+    max-width: none;
   }
 }
