@@ -4923,7 +4923,7 @@ body.player-open .ato-toast {
   position: absolute;
   top: calc(100% + 0.45rem);
   right: 0;
-  min-width: 220px;
+  min-width: 236px;
   background-color: var(--bg-surface);
   border: 1.5px solid var(--border-subtle);
   border-radius: 12px;
@@ -5537,7 +5537,7 @@ body.player-open .ato-toast {
   .more-menu-popover {
     right: 0;
     left: auto;
-    min-width: 200px;
+    min-width: 236px;
   }
   .nigun-row {
     grid-template-columns: 34px 1fr auto;
@@ -5758,6 +5758,96 @@ body.player-open .ato-toast {
 [data-theme="dark"] .quiz-progress-fill,
 [data-theme="dark"] .ato-preloader-bar-fill {
   background: linear-gradient(90deg, #1D4ED8 0%, #38BDF8 100%);
+}
+
+/* Переключатель темы внутри выпадающего меню «Ещё» */
+.more-menu-divider {
+  height: 1px;
+  background-color: var(--border-subtle);
+  margin: 0.25rem 0.45rem;
+}
+
+.more-menu-theme-block {
+  padding: 0.35rem 0.55rem 0.45rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.38rem;
+}
+
+.more-menu-theme-label {
+  font-family: 'Oswald', sans-serif;
+  font-size: 0.76rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+}
+
+.more-theme-segmented {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.25rem;
+  background-color: var(--bg-tint);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  padding: 0.2rem;
+}
+
+.more-theme-btn {
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  padding: 0.34rem 0.35rem;
+  font-family: 'Inter', sans-serif;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.more-theme-btn:hover {
+  color: var(--navy-deep);
+}
+
+.more-theme-btn.active {
+  background-color: var(--bg-surface);
+  color: var(--navy-deep);
+  box-shadow: 0 2px 6px rgba(7, 22, 43, 0.1);
+}
+
+[data-theme="sepia"] .more-theme-segmented {
+  background-color: #EFE4D1;
+  border-color: var(--border-subtle);
+}
+
+[data-theme="sepia"] .more-theme-btn.active {
+  background-color: #FAF4E8;
+  color: var(--text-main);
+}
+
+[data-theme="dark"] .more-menu-divider {
+  background-color: #1E3E66;
+}
+
+[data-theme="dark"] .more-menu-theme-label,
+[data-theme="dark"] .more-theme-btn {
+  color: #9CB4D1;
+}
+
+[data-theme="dark"] .more-theme-btn:hover {
+  color: #E8F1FC;
+}
+
+[data-theme="dark"] .more-theme-segmented {
+  background-color: #081526;
+  border-color: #1E3E66;
+}
+
+[data-theme="dark"] .more-theme-btn.active {
+  background-color: #133157;
+  color: #BAE6FD;
+  box-shadow: none;
 }
 
 @media (max-width: 600px) {

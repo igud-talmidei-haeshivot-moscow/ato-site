@@ -42,6 +42,19 @@ const QUIZ_BEST_STORAGE_KEY = "ato_quiz_best_v1";
 const PLAYLISTS_STORAGE_KEY = "ato_playlists_v1";
 const OFFLINE_META_STORAGE_KEY = "ato_offline_meta_v1";
 const OFFLINE_CACHE_NAME = "ato-offline-v1";
+const AUTH_TOKEN_STORAGE_KEY = "ato_auth_token_v1";
+const AUTH_PROFILE_STORAGE_KEY = "ato_auth_profile_v1";
+const USER_SETTINGS_STORAGE_KEY = "ato_settings_v1";
+const FONT_SCALE_OPTIONS = [
+  { id: "normal", label: "Обычный", scale: "1" },
+  { id: "large", label: "Крупный", scale: "1.12" },
+  { id: "xlarge", label: "Очень крупный", scale: "1.24" },
+];
+const THEME_OPTIONS = [
+  { id: "light", label: "Светлая" },
+  { id: "sepia", label: "Сепия" },
+  { id: "dark", label: "Тёмная" },
+];
 
 function readJsonStorage(key, fallback) {
   try {
@@ -855,15 +868,30 @@ function setupFilters(articles) {
         const pop = document.getElementById("moreMenuPopover");
         if (isOpen && pop) {
           const rect = moreWrap.getBoundingClientRect();
-          if (rect.right < 230) {
+          if (rect.right < 245) {
             pop.style.left = "0";
             pop.style.right = "auto";
           } else {
             pop.style.left = "";
             pop.style.right = "";
           }
+          syncMoreThemeButtons();
         }
       });
+      moreWrap.querySelectorAll(".more-theme-btn[data-theme-choice]").forEach((themeBtn) => {
+        themeBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const choice = themeBtn.dataset.themeChoice;
+          const themeObj = THEME_OPTIONS.find((o) => o.id === choice);
+          if (!themeObj) return;
+          saveUserSettings({ theme: themeObj.id });
+          if (authState.activeTab === "settings" && document.getElementById("authModal")?.classList.contains("open")) {
+            renderAuthModalContent();
+          }
+          showAtoToast(`Тема: ${themeObj.label}`);
+        });
+      });
+      syncMoreThemeButtons();
       document.addEventListener("click", (e) => {
         if (!moreWrap.contains(e.target)) closeMoreMenu();
       });
@@ -4875,21 +4903,8 @@ loadMoscowZmanim();
 loadParshaQuiz();
 
 // ================= ВХОД ЧЕРЕЗ TELEGRAM, СТРИК, ПРОФИЛЬ И НАСТРОЙКИ =================
-const AUTH_TOKEN_STORAGE_KEY = "ato_auth_token_v1";
-const AUTH_PROFILE_STORAGE_KEY = "ato_auth_profile_v1";
-const USER_SETTINGS_STORAGE_KEY = "ato_settings_v1";
 const PROFILE_ROLES = ["Ученик ешивы", "Выпускник", "Семья / друг АТО", "Гость"];
 const PROFILE_INTERESTS = ["хасидус", "история", "нигуним", "тесты", "новости"];
-const FONT_SCALE_OPTIONS = [
-  { id: "normal", label: "Обычный", scale: "1" },
-  { id: "large", label: "Крупный", scale: "1.12" },
-  { id: "xlarge", label: "Очень крупный", scale: "1.24" },
-];
-const THEME_OPTIONS = [
-  { id: "light", label: "Светлая" },
-  { id: "sepia", label: "Сепия" },
-  { id: "dark", label: "Тёмная" },
-];
 const ACHIEVEMENTS_STORAGE_KEY = "ato_achievements_v1";
 const ACHIEVEMENTS_LIST = [
   { id: "first_day", icon: "🌱", title: "Первый шаг", hint: "Зайти на сайт или войти через Telegram" },
@@ -5077,8 +5092,26 @@ function getUserSettings() {
   };
 }
 
+function syncMoreThemeButtons(themeId) {
+  const activeId = themeId || getUserSettings().theme;
+  document.querySelectorAll("#moreMenuPopover .more-theme-btn[data-theme-choice]").forEach((btn) => {
+    const isCurrent = btn.dataset.themeChoice === activeId;
+    btn.classList.toggle("active", isCurrent);
+    btn.setAttribute("aria-pressed", isCurrent ? "true" : "false");
+  });
+}
+
 function saveUserSettings(patch) {
   const next = { ...getUserSettings(), ...patch };
+  if (patch && Object.prototype.hasOwnProperty.call(patch, "theme") && typeof window !== "undefined") {
+    try {
+      const url = new URL(window.location.href);
+      if (url.searchParams.has("theme")) {
+        url.searchParams.delete("theme");
+        window.history.replaceState(null, "", url.toString());
+      }
+    } catch (_) {}
+  }
   writeJsonStorage(USER_SETTINGS_STORAGE_KEY, next);
   applyUserSettings(next);
   return next;
@@ -5094,6 +5127,7 @@ function applyUserSettings(settingsObj) {
   if (document.body) {
     document.body.setAttribute("data-theme", themeOpt.id);
   }
+  syncMoreThemeButtons(themeOpt.id);
 }
 
 function getAuthApiUrl() {
@@ -5752,14 +5786,14 @@ function renderSettingsTabView(bodyEl, p) {
   themeCard.className = "settings-block-card";
   const themeTitle = document.createElement("div");
   themeTitle.className = "settings-row-title";
-  themeTitle.textContent = "Тема чтения";
+  themeTitle.textContent = "Тема";
   const themeDesc = document.createElement("div");
   themeDesc.className = "settings-row-desc";
   themeDesc.textContent = "Выберите комфортное оформление: светлое, мягкую сепию или тёмную тему АТО";
   const themeGroup = document.createElement("div");
   themeGroup.className = "settings-segmented";
   themeGroup.setAttribute("role", "group");
-  themeGroup.setAttribute("aria-label", "Тема чтения");
+  themeGroup.setAttribute("aria-label", "Тема");
 
   THEME_OPTIONS.forEach((opt) => {
     const btn = document.createElement("button");
