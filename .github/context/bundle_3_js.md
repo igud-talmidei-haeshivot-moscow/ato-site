@@ -1,5 +1,5 @@
 # КОНТЕКСТ 3 • ЛОГИКА APP.JS (АТО • תשפ״ז)
-_Автоматически собрано из ветки `main`: 2026-12-21 07:33 UTC_
+_Автоматически собрано из ветки `main`: 2026-12-22 07:17 UTC_
 
 ---
 
@@ -19,6 +19,22 @@ const AUTH_API_URL = (typeof window !== "undefined" && window.ATO_AUTH_API_URL
   ? String(window.ATO_AUTH_API_URL)
   : "https://ato-tg-bot.sovkovegor18.workers.dev").trim().replace(/\/+$/, "");
 const TG_LOGIN_BOT_USERNAME = "TG_TOKEN_ATObot";
+const DEFAULT_R2_AUDIO_BASE_URL = "https://pub-43fa129a8389429bac80856e7f1ea145.r2.dev";
+const APP_ASSET_VERSION = "20261221-8";
+const NIGUN_CATALOG_URL = "./data/nigunim_catalog.json";
+const NIGUN_COLLECTION_ORDER = [
+  "Молитвы Ребе",
+  "Фарбренген с Ребе",
+  "Капителах Ребе (Теилим)",
+  "Нихоах",
+  "Эйхаль а-Негина",
+  "Сефер а-Нигуним (Липскер)",
+  "Архив беалей-менагним",
+  "Исполнители Хабада",
+  "Вокал (А капелла)",
+  "Идиш и хор Цвот Ашем",
+  "Обработанные нигуним"
+];
 // ===========================================================
 
 let allArticles = [];
@@ -37,6 +53,12 @@ let currentAuthor = "ALL";
 let currentNigunTab = "ALL"; // "ALL" | "PLAYLISTS" | "FAVORITES"
 let currentNigunCollection = "ALL";
 let currentNigunCategory = "ALL";
+let currentNigunTheme = "ALL";
+let currentNigunSort = "DEFAULT";
+let currentNigunOnlyPlayable = false;
+let nigunR2InfoOpen = false;
+let nigunRenderLimit = 80;
+let pendingNigunScrollKey = "";
 let currentSelectedPlaylistId = "";
 let currentQuizzesTab = "QUIZZES"; // "QUIZZES" | "LEADERBOARD"
 let currentNewsCategory = "ALL";
@@ -50,6 +72,8 @@ const QUIZ_BEST_STORAGE_KEY = "ato_quiz_best_v1";
 const PLAYLISTS_STORAGE_KEY = "ato_playlists_v1";
 const OFFLINE_META_STORAGE_KEY = "ato_offline_meta_v1";
 const OFFLINE_CACHE_NAME = "ato-offline-v1";
+const HEBREW_COURSE_STORAGE_KEY = "ato_hebrew_course_v1";
+const DAILY_QUOTE_STORAGE_KEY = "ato_daily_quote_v1";
 const AUTH_TOKEN_STORAGE_KEY = "ato_auth_token_v1";
 const AUTH_PROFILE_STORAGE_KEY = "ato_auth_profile_v1";
 const USER_SETTINGS_STORAGE_KEY = "ato_settings_v1";
@@ -60,7 +84,6 @@ const FONT_SCALE_OPTIONS = [
 ];
 const THEME_OPTIONS = [
   { id: "light", label: "Светлая" },
-  { id: "sepia", label: "Сепия" },
   { id: "dark", label: "Тёмная" },
 ];
 
@@ -177,10 +200,32 @@ function scrollToAndHighlightCard(selectorValue) {
   });
 }
 
+function getR2AudioBaseUrl() {
+  try {
+    if (typeof window !== "undefined") {
+      if (window.ATO_R2_BASE_URL) {
+        const fromWin = String(window.ATO_R2_BASE_URL).trim().replace(/\/+$/, "");
+        if (/^https?:\/\//i.test(fromWin)) return fromWin;
+      }
+      const params = new URLSearchParams(window.location.search);
+      const fromParam = (params.get("r2") || "").trim().replace(/\/+$/, "");
+      if (/^https?:\/\//i.test(fromParam)) return fromParam;
+    }
+  } catch (_) {}
+  return String(DEFAULT_R2_AUDIO_BASE_URL || "").trim().replace(/\/+$/, "");
+}
+
 function sanitizeUrl(url) {
   const clean = (url || "").trim();
   if (/^audio\/[a-zA-Z0-9._-]+$/i.test(clean)) return clean;
   return /^https?:\/\//i.test(clean) ? clean : "";
+}
+
+function sanitizeAudioRef(url) {
+  const clean = (url || "").trim();
+  if (!clean) return "";
+  if (/^r2:[^<>"`\x00-\x1F]+$/i.test(clean) && !clean.includes("..")) return clean;
+  return sanitizeUrl(clean);
 }
 
 function getEmbedPdfUrl(url) {
@@ -196,10 +241,10 @@ function getEmbedPdfUrl(url) {
 let currentPdfAudioTrack = null;
 
 function resolveCanonicalTrack(title, rawAudioUrl, articleUrl = "") {
-  const safeAudio = sanitizeUrl(rawAudioUrl);
+  const safeAudio = sanitizeAudioRef(rawAudioUrl);
   if (!safeAudio) return null;
   const resolved = resolveAudioSrc(safeAudio);
-  const existing = allNigunim.find(n => resolveAudioSrc(n.audio) === resolved);
+  const existing = resolved ? allNigunim.find(n => resolveAudioSrc(n.audio) === resolved) : null;
   if (existing) return existing;
   return {
     key: `article-${safeAudio}`,
@@ -211,7 +256,7 @@ function resolveCanonicalTrack(title, rawAudioUrl, articleUrl = "") {
 }
 
 function resolveArticleAudioForReader(title, safeUrl, hashSlug, explicitAudioUrl = "") {
-  const explicitSafe = sanitizeUrl(explicitAudioUrl);
+  const explicitSafe = sanitizeAudioRef(explicitAudioUrl);
   if (explicitSafe) {
     return resolveCanonicalTrack(title, explicitSafe, safeUrl);
   }
@@ -252,7 +297,7 @@ function syncPdfMiniPlayerUi() {
 
   const isThisTrackActive = Boolean(currentTrackKey && currentTrackKey === currentPdfAudioTrack.key);
   if (playBtn) {
-    playBtn.textContent = isThisTrackActive && !nigunAudio.paused ? "❚❚" : "▶";
+    playBtn.textContent = isThisTrackActive && isAudioPlaybackActive() ? "❚❚" : "▶";
   }
 
   if (isThisTrackActive && isFinite(nigunAudio.duration) && nigunAudio.duration > 0) {
@@ -333,6 +378,11 @@ function handleHashNavigation() {
     return;
   }
 
+  if (/^(hebrew|course)$/i.test(hash)) {
+    navigateToMode("HEBREW");
+    return;
+  }
+
   const issueMatch = hash.match(/^issue-(\d+)$/i);
   if (issueMatch) {
     const idx = parseInt(issueMatch[1], 10) - 1;
@@ -357,14 +407,41 @@ function handleHashNavigation() {
     return;
   }
 
+function navigateToNigunHash(item) {
+  if (!item || !sanitizeAudioRef(item.audio)) return;
+  const enrichedItem = enrichNigunItem(item);
+  pendingNigunScrollKey = enrichedItem.key || "";
+  navigateToMode("NIGUNIM", {
+    nigunTab: "ALL",
+    resetNigunFilter: true,
+    nigunCollection: enrichedItem.collection || "ALL",
+    nigunCategory: enrichedItem.subCategory || "ALL"
+  });
+
+  if (isTrackPlayable(enrichedItem)) {
+    const colQueue = allNigunim
+      .map(enrichNigunItem)
+      .filter(t => t.collection === enrichedItem.collection && (!enrichedItem.subCategory || t.subCategory === enrichedItem.subCategory));
+    playNigunFromList(enrichedItem, colQueue.length > 0 ? colQueue : allNigunim.map(enrichNigunItem));
+  } else {
+    showAtoToast(`Трек «${enrichedItem.title || "Нигун"}» подготовлен для Cloudflare R2 и будет доступен после подключения архива.`);
+  }
+}
+
+  const nigunR2Match = hash.match(/^nigun-(ato-\d+)$/i);
+  if (nigunR2Match) {
+    const r2Id = nigunR2Match[1].toLowerCase();
+    const item = allNigunim.find(n => (n.r2Id || "").toLowerCase() === r2Id || n.key === `nigun-${r2Id}`);
+    navigateToNigunHash(item);
+    return;
+  }
+
   const nigunMatch = hash.match(/^nigun-(\d+)$/i);
   if (nigunMatch) {
-    const idx = parseInt(nigunMatch[1], 10) - 1;
-    const item = allNigunim[idx];
-    if (item && sanitizeUrl(item.audio)) {
-      navigateToMode("NIGUNIM", { nigunTab: "ALL", resetNigunFilter: true });
-      playNigunFromList(item, allNigunim);
-    }
+    const numId = parseInt(nigunMatch[1], 10);
+    const idx = numId - 1;
+    const item = allNigunim.find(n => n.id === numId) || allNigunim[idx];
+    navigateToNigunHash(item);
     return;
   }
 
@@ -373,8 +450,7 @@ function handleHashNavigation() {
     const idx = parseInt(quoteMatch[1], 10) - 1;
     if (allQuotes[idx]) {
       navigateToMode("HOME");
-      currentQuoteIndex = idx;
-      renderDailyQuote(false);
+      renderDailyQuote(false, idx);
       const slot = document.getElementById("dailyQuoteSlot");
       if (slot) {
         slot.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -537,7 +613,7 @@ function setActiveButton(targetBtn) {
 
   if (targetBtn) {
     targetBtn.classList.add("active");
-  } else if (currentMode === "NEWS" || currentMode === "ABOUT" || currentMode === "DONATE") {
+  } else if (currentMode === "NEWS" || currentMode === "ABOUT" || currentMode === "DONATE" || currentMode === "HEBREW") {
     document.getElementById("moreMenuToggle")?.classList.add("active");
   }
 
@@ -703,7 +779,14 @@ function navigateToMode(mode, opts = {}) {
     if (opts.resetNigunFilter) {
       currentNigunCollection = "ALL";
       currentNigunCategory = "ALL";
+      currentNigunTheme = "ALL";
+      currentNigunSort = "DEFAULT";
+      currentNigunOnlyPlayable = false;
+      nigunR2InfoOpen = false;
+      nigunRenderLimit = 80;
     }
+    if (opts.nigunCollection !== undefined) currentNigunCollection = opts.nigunCollection;
+    if (opts.nigunCategory !== undefined) currentNigunCategory = opts.nigunCategory;
   } else if (targetMode === "QUIZZES") {
     if (opts.quizzesTab) currentQuizzesTab = opts.quizzesTab;
   } else if (targetMode === "NEWS" && opts.resetNews) {
@@ -902,9 +985,15 @@ function setupFilters(articles) {
       syncMoreThemeButtons();
       document.addEventListener("click", (e) => {
         if (!moreWrap.contains(e.target)) closeMoreMenu();
+        if (!e.target.closest?.(".nigun-row-secondary") && !e.target.closest?.(".nigun-hub-status")) {
+          closeNigunPopovers();
+        }
       });
       document.addEventListener("keydown", (e) => {
-        if (e.key === "Escape") closeMoreMenu();
+        if (e.key === "Escape") {
+          closeMoreMenu();
+          closeNigunPopovers();
+        }
       });
     }
   }
@@ -1064,10 +1153,13 @@ function buildOfflineTargetUrls() {
   const urls = [
     "./",
     "./index.html",
-    "./style.css?v=20261221-1",
-    "./app.js?v=20261221-1",
+    `./style.css?v=${APP_ASSET_VERSION}`,
+    `./app.js?v=${APP_ASSET_VERSION}`,
     "./data/quiz.json",
+    "./data/nigunim_catalog.json",
     "./data/quote_cards/manifest.json",
+    `./data/hebrew_course_data.js?v=${APP_ASSET_VERSION}`,
+    `./hebrew_course.js?v=${APP_ASSET_VERSION}`,
     "./logo.png",
     "./icon-192.png",
     "./icon-512.png",
@@ -1757,7 +1849,209 @@ function updateDailyQuoteCardButton() {
   }
 }
 
-function renderDailyQuote(excludeCurrent = false, forcedIndex = null) {
+function getDailyQuoteDateKey() {
+  try {
+    const fmt = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Europe/Moscow",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    });
+    const str = fmt.format(new Date());
+    if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
+  } catch (_) {}
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function hashQuoteSeed32(str) {
+  let h = 2166136261 >>> 0;
+  const input = String(str || "");
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h >>> 0;
+}
+
+function createSeededRng(seedNum) {
+  let a = (seedNum >>> 0) || 1;
+  return function () {
+    a |= 0;
+    a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function buildShuffledQuoteIndices(count, seedStr, avoidFirstIndex = -1) {
+  const arr = [];
+  for (let i = 0; i < count; i++) arr.push(i);
+  if (count <= 1) return arr;
+  const rng = createSeededRng(hashQuoteSeed32(seedStr));
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    const tmp = arr[i];
+    arr[i] = arr[j];
+    arr[j] = tmp;
+  }
+  if (avoidFirstIndex >= 0 && arr[0] === avoidFirstIndex && arr.length > 1) {
+    const swapIdx = 1 + (hashQuoteSeed32(`${seedStr}:swap`) % (arr.length - 1));
+    const tmp = arr[0];
+    arr[0] = arr[swapIdx];
+    arr[swapIdx] = tmp;
+  }
+  return arr;
+}
+
+function getDailyQuoteStorageState(totalCount) {
+  const saved = readJsonStorage(DAILY_QUOTE_STORAGE_KEY, null);
+  const validIndex = (n) => Number.isInteger(n) && n >= 0 && n < totalCount;
+  const seenSet = new Set();
+  const shownDaily = [];
+  if (Array.isArray(saved?.shownDaily)) {
+    saved.shownDaily.forEach((idx) => {
+      if (validIndex(idx) && !seenSet.has(idx)) {
+        seenSet.add(idx);
+        shownDaily.push(idx);
+      }
+    });
+  }
+  let manualQueue = [];
+  if (Array.isArray(saved?.manualQueue) && saved.manualQueue.length === totalCount) {
+    const qSet = new Set();
+    const ok = saved.manualQueue.every((idx) => validIndex(idx) && !qSet.has(idx) && qSet.add(idx));
+    if (ok) manualQueue = saved.manualQueue.slice();
+  }
+  return {
+    date: typeof saved?.date === "string" ? saved.date : "",
+    dailyIndex: validIndex(saved?.dailyIndex) ? saved.dailyIndex : -1,
+    shownDaily,
+    manualQueue,
+    manualCursor: validIndex(saved?.manualCursor) ? saved.manualCursor : 0,
+    cycle: Number.isInteger(saved?.cycle) && saved.cycle >= 0 ? saved.cycle : 0,
+    total: totalCount,
+  };
+}
+
+function resolveStableDailyQuoteIndex(totalCount, dateKeyOverride = null) {
+  if (totalCount <= 1) return 0;
+  const todayKey = dateKeyOverride || getDailyQuoteDateKey();
+  const state = getDailyQuoteStorageState(totalCount);
+
+  if (state.date === todayKey && state.dailyIndex >= 0 && state.dailyIndex < totalCount) {
+    if (!state.manualQueue.length) {
+      const q = buildShuffledQuoteIndices(totalCount, `ato-queue-${todayKey}-c${state.cycle}`, -1);
+      const pos = q.indexOf(state.dailyIndex);
+      if (pos > 0) {
+        q[pos] = q[0];
+        q[0] = state.dailyIndex;
+      }
+      state.manualQueue = q;
+      state.manualCursor = 0;
+      writeJsonStorage(DAILY_QUOTE_STORAGE_KEY, state);
+    }
+    return state.dailyIndex;
+  }
+
+  const prevDaily = state.dailyIndex;
+  let shown = state.shownDaily.slice();
+  if (shown.length >= totalCount) {
+    shown = [];
+    state.cycle += 1;
+  }
+
+  const shownSet = new Set(shown);
+  let remaining = [];
+  for (let i = 0; i < totalCount; i++) {
+    if (!shownSet.has(i)) remaining.push(i);
+  }
+  if (!remaining.length) {
+    remaining = Array.from({ length: totalCount }, (_, i) => i);
+  }
+  if (remaining.length > 1 && prevDaily >= 0) {
+    const withoutPrev = remaining.filter((i) => i !== prevDaily);
+    if (withoutPrev.length) remaining = withoutPrev;
+  }
+
+  const shuffledRemaining = buildShuffledQuoteIndices(
+    remaining.length,
+    `ato-daily-${todayKey}-c${state.cycle}-n${totalCount}`,
+    -1
+  );
+  const pickedIndex = remaining[shuffledRemaining[0]];
+
+  shown.push(pickedIndex);
+  const queue = buildShuffledQuoteIndices(totalCount, `ato-queue-${todayKey}-c${state.cycle}`, -1);
+  const pos = queue.indexOf(pickedIndex);
+  if (pos > 0) {
+    queue[pos] = queue[0];
+    queue[0] = pickedIndex;
+  }
+
+  const nextState = {
+    date: todayKey,
+    dailyIndex: pickedIndex,
+    shownDaily: shown,
+    manualQueue: queue,
+    manualCursor: 0,
+    cycle: state.cycle,
+    total: totalCount,
+  };
+  writeJsonStorage(DAILY_QUOTE_STORAGE_KEY, nextState);
+  return pickedIndex;
+}
+
+function stepShuffledQuoteIndex(totalCount, stepDelta = 1) {
+  if (totalCount <= 1) return 0;
+  const todayKey = getDailyQuoteDateKey();
+  const state = getDailyQuoteStorageState(totalCount);
+  if (state.dailyIndex < 0) {
+    resolveStableDailyQuoteIndex(totalCount, todayKey);
+  }
+  const fresh = getDailyQuoteStorageState(totalCount);
+
+  if (!fresh.manualQueue.length) {
+    fresh.manualQueue = buildShuffledQuoteIndices(totalCount, `ato-queue-${todayKey}-c${fresh.cycle}`, currentQuoteIndex);
+    fresh.manualCursor = Math.max(0, fresh.manualQueue.indexOf(currentQuoteIndex));
+  }
+
+  let cursor = fresh.manualQueue.indexOf(currentQuoteIndex);
+  if (cursor < 0) cursor = fresh.manualCursor;
+
+  const delta = stepDelta < 0 ? -1 : 1;
+  let nextCursor = cursor + delta;
+  let nextQueue = fresh.manualQueue;
+  let nextCycle = fresh.cycle;
+
+  if (nextCursor >= nextQueue.length) {
+    nextCycle += 1;
+    nextQueue = buildShuffledQuoteIndices(totalCount, `ato-queue-${todayKey}-c${nextCycle}-${Date.now()}`, currentQuoteIndex);
+    nextCursor = 0;
+  } else if (nextCursor < 0) {
+    nextCursor = nextQueue.length - 1;
+  }
+
+  let nextIndex = nextQueue[nextCursor];
+  if (nextIndex === currentQuoteIndex && totalCount > 1) {
+    nextCursor = (nextCursor + 1) % nextQueue.length;
+    nextIndex = nextQueue[nextCursor];
+  }
+
+  writeJsonStorage(DAILY_QUOTE_STORAGE_KEY, {
+    ...fresh,
+    manualQueue: nextQueue,
+    manualCursor: nextCursor,
+    cycle: nextCycle,
+  });
+  return nextIndex;
+}
+
+function renderDailyQuote(excludeCurrent = false, forcedIndex = null, stepDelta = 0) {
   const slot = document.getElementById("dailyQuoteSlot");
   if (!slot || allQuotes.length === 0) return;
 
@@ -1765,12 +2059,10 @@ function renderDailyQuote(excludeCurrent = false, forcedIndex = null) {
     currentQuoteIndex = forcedIndex;
   } else if (allQuotes.length === 1) {
     currentQuoteIndex = 0;
+  } else if (excludeCurrent || stepDelta !== 0) {
+    currentQuoteIndex = stepShuffledQuoteIndex(allQuotes.length, stepDelta < 0 ? -1 : 1);
   } else {
-    let nextIndex = Math.floor(Math.random() * allQuotes.length);
-    if (excludeCurrent && nextIndex === currentQuoteIndex) {
-      nextIndex = (nextIndex + 1) % allQuotes.length;
-    }
-    currentQuoteIndex = nextIndex;
+    currentQuoteIndex = resolveStableDailyQuoteIndex(allQuotes.length);
   }
 
   const item = allQuotes[currentQuoteIndex];
@@ -1856,7 +2148,7 @@ function renderDailyQuote(excludeCurrent = false, forcedIndex = null) {
     prevBtn.textContent = "←";
     prevBtn.title = "Предыдущая мысль";
     prevBtn.setAttribute("aria-label", "Предыдущая мысль");
-    prevBtn.onclick = () => renderDailyQuote(false, (currentQuoteIndex - 1 + allQuotes.length) % allQuotes.length);
+    prevBtn.onclick = () => renderDailyQuote(true, null, -1);
     actionsEl.appendChild(prevBtn);
 
     const nextSeqBtn = document.createElement("button");
@@ -1865,15 +2157,8 @@ function renderDailyQuote(excludeCurrent = false, forcedIndex = null) {
     nextSeqBtn.textContent = "→";
     nextSeqBtn.title = "Следующая мысль";
     nextSeqBtn.setAttribute("aria-label", "Следующая мысль");
-    nextSeqBtn.onclick = () => renderDailyQuote(false, (currentQuoteIndex + 1) % allQuotes.length);
+    nextSeqBtn.onclick = () => renderDailyQuote(true, null, 1);
     actionsEl.appendChild(nextSeqBtn);
-
-    const randomBtn = document.createElement("button");
-    randomBtn.type = "button";
-    randomBtn.className = "quote-btn";
-    randomBtn.textContent = "Ещё мысль ↻";
-    randomBtn.onclick = () => renderDailyQuote(true);
-    actionsEl.appendChild(randomBtn);
   }
 }
 
@@ -1889,14 +2174,30 @@ let repeatMode = "OFF"; // "OFF" | "ALL" | "ONE"
 
 function formatAudioTime(sec) {
   if (!isFinite(sec) || sec < 0) return "0:00";
-  const m = Math.floor(sec / 60);
-  const s = Math.floor(sec % 60);
+  const total = Math.floor(sec);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  if (h > 0) {
+    return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  }
   return `${m}:${String(s).padStart(2, "0")}`;
 }
 
 function resolveAudioSrc(rawUrl) {
-  const safe = sanitizeUrl(rawUrl);
+  const safe = sanitizeAudioRef(rawUrl);
   if (!safe) return "";
+  if (/^r2:/i.test(safe)) {
+    const r2Base = getR2AudioBaseUrl();
+    if (!r2Base) return "";
+    const relPath = safe.slice(3).replace(/^\/+/, "");
+    const encodedPath = relPath
+      .split("/")
+      .filter(Boolean)
+      .map(seg => encodeURIComponent(seg))
+      .join("/");
+    return encodedPath ? `${r2Base}/${encodedPath}` : "";
+  }
   const driveMatch = safe.match(/(?:drive\.google\.com\/file\/d\/|[?&]id=)([a-zA-Z0-9_-]+)/);
   if (driveMatch) {
     return `audio/${driveMatch[1]}.mp3`;
@@ -1904,14 +2205,124 @@ function resolveAudioSrc(rawUrl) {
   return safe;
 }
 
+function isTrackPlayable(track) {
+  return Boolean(track && resolveAudioSrc(track.audio));
+}
+
+function appendBidiSafeText(el, text) {
+  if (!el) return;
+  const raw = String(text || "");
+  if (typeof window !== "undefined" && typeof window.appendAtoBidiText === "function") {
+    el.innerHTML = "";
+    window.appendAtoBidiText(el, raw, true);
+  } else {
+    el.textContent = raw;
+  }
+}
+
+function closeNigunPopovers() {
+  document.querySelectorAll(".nigun-row-more-menu.open").forEach(menu => {
+    menu.classList.remove("open");
+    const btn = menu.parentElement?.querySelector(".nigun-row-more-btn");
+    if (btn) btn.setAttribute("aria-expanded", "false");
+    menu.closest(".nigun-row")?.classList.remove("menu-open");
+  });
+  document.querySelectorAll(".nigun-r2-popover").forEach(pop => {
+    pop.classList.remove("open");
+    pop.hidden = true;
+    const infoBtn = pop.parentElement?.querySelector(".nigun-r2-info-btn");
+    if (infoBtn) {
+      infoBtn.setAttribute("aria-expanded", "false");
+      infoBtn.classList.remove("active");
+    }
+  });
+  nigunR2InfoOpen = false;
+}
+
+let nigunAudioLoadFailed = false;
+
+function isAudioPlaybackActive() {
+  return Boolean(nigunAudio.src && !nigunAudio.paused && !nigunAudio.ended && !nigunAudio.error && !nigunAudioLoadFailed);
+}
+
+function applyAudioLoadErrorState(durEl, playBtn, downloadBtn) {
+  nigunAudioLoadFailed = true;
+  try { nigunAudio.pause(); } catch (_) {}
+  if (playBtn) {
+    playBtn.textContent = "▶";
+    playBtn.title = "Нет файла";
+  }
+  if (durEl) {
+    durEl.textContent = "Нет файла";
+    durEl.classList.add("is-error");
+  }
+  if (downloadBtn) {
+    downloadBtn.style.display = "none";
+  }
+  updateActiveTrackHighlight();
+  syncMediaSessionPlaybackState();
+  syncPdfMiniPlayerUi();
+}
+
+function toggleActiveAudioPlayback() {
+  if (!nigunAudio.src) return;
+  if ((nigunAudioLoadFailed || nigunAudio.error) && currentTrackObject) {
+    playTrackObject(currentTrackObject);
+    return;
+  }
+  const playBtn = document.getElementById("nigunPlayPauseBtn");
+  const durEl = document.getElementById("nigunDurationTime");
+  const downloadBtn = document.getElementById("nigunDownloadBtn");
+  if (nigunAudio.paused) {
+    nigunAudioLoadFailed = false;
+    if (durEl) durEl.classList.remove("is-error");
+    nigunAudio.play()
+      .then(() => {
+        if (nigunAudio.error) {
+          applyAudioLoadErrorState(durEl, playBtn, downloadBtn);
+          return;
+        }
+        if (playBtn) {
+          playBtn.textContent = "❚❚";
+          playBtn.title = "Пуск / Пауза";
+        }
+        updateActiveTrackHighlight();
+        syncMediaSessionPlaybackState();
+        syncPdfMiniPlayerUi();
+      })
+      .catch((err) => {
+        if (err && err.name === "NotAllowedError" && !nigunAudio.error) {
+          try { nigunAudio.pause(); } catch (_) {}
+          if (playBtn) {
+            playBtn.textContent = "▶";
+            playBtn.title = "Нажмите ▶ для воспроизведения";
+          }
+          updateActiveTrackHighlight();
+          syncMediaSessionPlaybackState();
+          syncPdfMiniPlayerUi();
+        } else {
+          applyAudioLoadErrorState(durEl, playBtn, downloadBtn);
+        }
+      });
+  } else {
+    nigunAudio.pause();
+    if (playBtn) playBtn.textContent = "▶";
+    updateActiveTrackHighlight();
+    syncMediaSessionPlaybackState();
+    syncPdfMiniPlayerUi();
+  }
+}
+
 function updateActiveTrackHighlight() {
+  const activePlaying = isAudioPlaybackActive();
   document.querySelectorAll(".nigun-row").forEach(row => {
+    if (row.classList.contains("is-pending-r2")) return;
     const isCurrent = row.dataset.trackKey === currentTrackKey;
-    row.classList.toggle("playing", isCurrent && !nigunAudio.paused);
+    row.classList.toggle("playing", isCurrent && activePlaying);
     row.classList.toggle("active-track", isCurrent);
     const btn = row.querySelector(".nigun-row-play");
     if (btn) {
-      btn.textContent = (isCurrent && !nigunAudio.paused) ? "❚❚" : "▶";
+      btn.textContent = (isCurrent && activePlaying) ? "❚❚" : "▶";
     }
   });
 }
@@ -1991,7 +2402,7 @@ function syncMediaSessionPlaybackState() {
   try {
     navigator.mediaSession.playbackState = !nigunAudio.src
       ? "none"
-      : (nigunAudio.paused ? "paused" : "playing");
+      : (isAudioPlaybackActive() ? "playing" : "paused");
   } catch (_) {}
 }
 
@@ -2033,7 +2444,7 @@ function renderResumeNigunBanner() {
   const slot = document.getElementById("resumeNigunSlot");
   if (!slot) return;
   const saved = readJsonStorage(LAST_NIGUN_STORAGE_KEY, null);
-  if (!saved || !saved.audio || resumeBannerDismissed || currentTrackKey) {
+  if (!saved || !saved.audio || !resolveAudioSrc(saved.audio) || resumeBannerDismissed || currentTrackKey) {
     slot.innerHTML = "";
     return;
   }
@@ -2098,7 +2509,12 @@ function renderResumeNigunBanner() {
 function playTrackObject(track) {
   if (!track) return;
   const src = resolveAudioSrc(track.audio);
-  if (!src) return;
+  if (!src) {
+    if (String(track.audio || "").startsWith("r2:")) {
+      showAtoToast("Трек подготовлен для Cloudflare R2. Подключите R2-хранилище, чтобы слушать архив.");
+    }
+    return;
+  }
 
   setupMediaSessionHandlers();
   currentTrackObject = track;
@@ -2116,11 +2532,17 @@ function playTrackObject(track) {
 
   currentTrackKey = track.key || src;
   titleEl.textContent = track.title || "Нигун";
-  catEl.textContent = track.category ? `♪ ${track.category}` : "♪ Нигун";
+  const playerSubParts = [track.collection || track.category, track.subCategory, track.artist]
+    .filter((v, idx, arr) => v && arr.indexOf(v) === idx);
+  const badgeText = track.collection || track.category || "Нигун";
+  catEl.textContent = `♪ ${badgeText}`;
+  catEl.title = playerSubParts.join(" • ") || badgeText;
   progressEl.value = 0;
   curTimeEl.textContent = "0:00";
-  durTimeEl.textContent = "...";
+  durTimeEl.classList.remove("is-error");
+  durTimeEl.textContent = track.durationSec > 0 ? formatAudioTime(track.durationSec) : "0:00";
   playBtn.textContent = "❚❚";
+  playBtn.title = "Пуск / Пауза";
 
   const resumeSlot = document.getElementById("resumeNigunSlot");
   if (resumeSlot) resumeSlot.innerHTML = "";
@@ -2130,11 +2552,12 @@ function playTrackObject(track) {
   if (typeof recordNigunPlay === "function") recordNigunPlay(track.key || src);
 
   if (downloadBtn) {
+    downloadBtn.style.display = "";
     downloadBtn.href = src;
     downloadBtn.setAttribute("download", `${(track.title || "nigun").replace(/[\\/:*?"<>|]/g, "_")}.mp3`);
   }
 
-const resolvedArticle = resolveNigunArticle(track);
+  const resolvedArticle = resolveNigunArticle(track);
   if (articleEl) {
     if (resolvedArticle) {
       articleEl.style.display = "inline-block";
@@ -2150,24 +2573,40 @@ const resolvedArticle = resolveNigunArticle(track);
     }
   }
 
-  if (track.id && !document.getElementById("pdfModal")?.classList.contains("open")) {
-    history.replaceState(null, "", `#nigun-${track.id}`);
+  const hashSlugId = track.id || track.r2Id;
+  if (hashSlugId && !document.getElementById("pdfModal")?.classList.contains("open")) {
+    history.replaceState(null, "", `#nigun-${hashSlugId}`);
   }
 
+  nigunAudioLoadFailed = false;
   nigunAudio.src = src;
   nigunAudio.play()
     .then(() => {
+      if (nigunAudio.error) {
+        applyAudioLoadErrorState(durTimeEl, playBtn, downloadBtn);
+        return;
+      }
+      nigunAudioLoadFailed = false;
       playBtn.textContent = "❚❚";
+      playBtn.title = "Пуск / Пауза";
+      durTimeEl.classList.remove("is-error");
       updateActiveTrackHighlight();
       syncMediaSessionPlaybackState();
       syncPdfMiniPlayerUi();
     })
-    .catch(() => {
-      playBtn.textContent = "▶";
-      durTimeEl.textContent = "Ошибка файла";
-      updateActiveTrackHighlight();
-      syncMediaSessionPlaybackState();
-      syncPdfMiniPlayerUi();
+    .catch((err) => {
+      if (err && err.name === "NotAllowedError" && !nigunAudio.error) {
+        try { nigunAudio.pause(); } catch (_) {}
+        playBtn.textContent = "▶";
+        playBtn.title = "Нажмите ▶ для воспроизведения";
+        durTimeEl.classList.remove("is-error");
+        durTimeEl.textContent = track.durationSec > 0 ? formatAudioTime(track.durationSec) : "0:00";
+        updateActiveTrackHighlight();
+        syncMediaSessionPlaybackState();
+        syncPdfMiniPlayerUi();
+      } else {
+        applyAudioLoadErrorState(durTimeEl, playBtn, downloadBtn);
+      }
     });
 
   bar.classList.add("open");
@@ -2177,7 +2616,14 @@ const resolvedArticle = resolveNigunArticle(track);
 }
 
 function playNigunFromList(track, list) {
-  currentPlaylist = Array.isArray(list) && list.length > 0 ? list : [track];
+  if (!track) return;
+  if (!resolveAudioSrc(track.audio)) {
+    playTrackObject(track);
+    return;
+  }
+  const sourceList = Array.isArray(list) && list.length > 0 ? list : [track];
+  const playable = sourceList.filter(t => Boolean(resolveAudioSrc(t.audio)));
+  currentPlaylist = playable.length > 0 ? playable : [track];
   currentTrackIndex = currentPlaylist.findIndex(t => (t.key || t.audio) === (track.key || track.audio));
   if (currentTrackIndex < 0) currentTrackIndex = 0;
   playTrackObject(currentPlaylist[currentTrackIndex]);
@@ -2242,6 +2688,7 @@ function closeNigunPlayer() {
   }
   nigunAudio.pause();
   nigunAudio.src = "";
+  nigunAudioLoadFailed = false;
   currentTrackKey = "";
   currentTrackObject = null;
   pendingAudioSeekTime = null;
@@ -2266,18 +2713,7 @@ const curTimeLabel = document.getElementById("nigunCurrentTime");
 const durTimeLabel = document.getElementById("nigunDurationTime");
 
 if (playPauseBtn) {
-  playPauseBtn.addEventListener("click", () => {
-    if (!nigunAudio.src) return;
-    if (nigunAudio.paused) {
-      nigunAudio.play();
-      playPauseBtn.textContent = "❚❚";
-    } else {
-      nigunAudio.pause();
-      playPauseBtn.textContent = "▶";
-    }
-    updateActiveTrackHighlight();
-    syncPdfMiniPlayerUi();
-  });
+  playPauseBtn.addEventListener("click", toggleActiveAudioPlayback);
 }
 
 const pdfMiniPlayBtn = document.getElementById("pdfMiniPlayBtn");
@@ -2287,16 +2723,7 @@ if (pdfMiniPlayBtn) {
   pdfMiniPlayBtn.addEventListener("click", () => {
     if (!currentPdfAudioTrack) return;
     if (currentTrackKey === currentPdfAudioTrack.key && nigunAudio.src) {
-      if (nigunAudio.paused) {
-        nigunAudio.play();
-        if (playPauseBtn) playPauseBtn.textContent = "❚❚";
-      } else {
-        nigunAudio.pause();
-        if (playPauseBtn) playPauseBtn.textContent = "▶";
-      }
-      updateActiveTrackHighlight();
-      syncMediaSessionPlaybackState();
-      syncPdfMiniPlayerUi();
+      toggleActiveAudioPlayback();
     } else {
       const list = allNigunim.includes(currentPdfAudioTrack) ? allNigunim : [currentPdfAudioTrack];
       playNigunFromList(currentPdfAudioTrack, list);
@@ -2369,10 +2796,15 @@ nigunAudio.addEventListener("loadedmetadata", () => {
 });
 
 nigunAudio.addEventListener("play", () => {
+  if (!nigunAudio.error) nigunAudioLoadFailed = false;
+  if (playPauseBtn) playPauseBtn.textContent = "❚❚";
+  updateActiveTrackHighlight();
   syncMediaSessionPlaybackState();
   syncPdfMiniPlayerUi();
 });
 nigunAudio.addEventListener("pause", () => {
+  if (playPauseBtn) playPauseBtn.textContent = "▶";
+  updateActiveTrackHighlight();
   syncMediaSessionPlaybackState();
   syncPdfMiniPlayerUi();
   if (currentTrackObject && isFinite(nigunAudio.currentTime)) {
@@ -2384,6 +2816,11 @@ nigunAudio.addEventListener("ended", () => {
   syncMediaSessionPlaybackState();
   playNextTrack(true);
   syncPdfMiniPlayerUi();
+});
+
+nigunAudio.addEventListener("error", () => {
+  if (!nigunAudio.getAttribute("src") || !currentTrackObject) return;
+  applyAudioLoadErrorState(durTimeLabel, playPauseBtn, document.getElementById("nigunDownloadBtn"));
 });
 
 window.addEventListener("pagehide", () => {
@@ -2459,14 +2896,7 @@ document.addEventListener("keydown", (e) => {
 
   if (e.code === "Space") {
     e.preventDefault();
-    if (nigunAudio.paused) {
-      nigunAudio.play();
-      if (playPauseBtn) playPauseBtn.textContent = "❚❚";
-    } else {
-      nigunAudio.pause();
-      if (playPauseBtn) playPauseBtn.textContent = "▶";
-    }
-    updateActiveTrackHighlight();
+    toggleActiveAudioPlayback();
   } else if (e.code === "ArrowLeft") {
     e.preventDefault();
     if (isFinite(nigunAudio.duration)) {
@@ -2483,21 +2913,28 @@ document.addEventListener("keydown", (e) => {
 // ================================================================
 
 function parseNigunCategory(rawCat) {
+  if (rawCat && typeof rawCat === "object") {
+    return {
+      collection: rawCat.collection || "Прочее",
+      subCategory: rawCat.subCategory || ""
+    };
+  }
   const clean = (rawCat || "").replace(/\s+/g, " ").trim();
   if (!clean) return { collection: "Прочее", subCategory: "" };
 
   if (clean.includes("/")) {
     const [colPart, ...subParts] = clean.split("/");
     return {
-      collection: normalizeLabel(colPart) || "Прочее",
-      subCategory: normalizeLabel(subParts.join("/"))
+      collection: colPart.trim() || "Прочее",
+      subCategory: subParts.join("/").trim()
     };
   }
 
-  if (/^том\b/i.test(clean)) {
+  if (/^том(?=\s|$|\d)/i.test(clean)) {
+    const volNum = clean.match(/^том\s*0*(\d+)$/i);
     return {
       collection: "Нихоах",
-      subCategory: normalizeLabel(clean)
+      subCategory: volNum ? `Том ${volNum[1]}` : normalizeLabel(clean)
     };
   }
 
@@ -2505,6 +2942,148 @@ function parseNigunCategory(rawCat) {
     collection: normalizeLabel(clean),
     subCategory: ""
   };
+}
+
+function inferSheetNigunTheme(title, collection) {
+  const t = String(title || "").toLowerCase();
+  if (/\b(?:shabb?os|shabb|yom\s*tov|melave|m'lavah|kiddush|yom\s*hashishi|barchu|kadshenu|azamer|asader|hamavdil|an'im|v'chartonu)|шаббат|суббот|йом\s*тов|שבת/i.test(t)) {
+    return "Шаббат и Йом Тов";
+  }
+  if (/\b(?:pesach|purim|chanuk|hanuk|sukko|simchas\s*torah|rosh\s*hash|yom\s*kippur|shavuos|lag\s*ba|yud\s*tes|kislev|elul|tishrei|adar|nisan|shvat|tammuz|haneiros|hakofos|adir\s*hu|vehi\s*she|hoshioh|ovinu\s*malkeinu|ya'aleh|ki\s*hinei|v'nislach|selichos|v'somachto|harninu)|песах|пурим|ханук|суккот|праздник|פסח|פורים|חנוכה/i.test(t)) {
+    return "Праздники и хасидские даты";
+  }
+  if (/\b(?:ga['’]?agu|dveyk|deveik|dveik|dvek|tzomoh?|kol\s*dodi|ke'ayol|keili\s*atoh|sholsh|shamil|gevurah|neginah|rostov|poltava)|двекут|гаагу|געגוע|דביקות/i.test(t)) {
+    return "Двекут и гаагуим";
+  }
+  if (/\b(?:rikud|freil|march|simch|hisvaad|nitzachon|kozak|kozatzke|leitzim|farbreng|uforatzto|zhuritzi|stav\s*ya|nikavo|hinei\s*mah\s*tov)|рикуд|симх|фарбренг|ריקוד|שמח/i.test(t)) {
+    return "Фарбренген и симха";
+  }
+  return /нихоах/i.test(collection || "") ? "Классика и архив" : "Общие нигуним";
+}
+
+function enrichNigunItem(item) {
+  const meta = item.collection
+    ? { collection: item.collection, subCategory: item.subCategory || "" }
+    : parseNigunCategory(item.category);
+  return {
+    ...item,
+    collection: meta.collection,
+    subCategory: meta.subCategory,
+    theme: item.theme || inferSheetNigunTheme(item.title, meta.collection)
+  };
+}
+
+const HEBREW_GEMATRIA_MAP = {
+  "א": 1, "ב": 2, "ג": 3, "ד": 4, "ה": 5, "ו": 6, "ז": 7, "ח": 8, "ט": 9,
+  "י": 10, "כ": 20, "ך": 20, "ל": 30, "מ": 40, "ם": 40, "נ": 50, "ן": 50,
+  "ס": 60, "ע": 70, "פ": 80, "ף": 80, "צ": 90, "ץ": 90,
+  "ק": 100, "ר": 200, "ש": 300, "ת": 400
+};
+
+function parseHebrewGematria(word) {
+  let total = 0;
+  for (const ch of String(word || "")) {
+    if (HEBREW_GEMATRIA_MAP[ch]) total += HEBREW_GEMATRIA_MAP[ch];
+  }
+  return total;
+}
+
+function getNigunSubCategoryRank(collection, subCategory) {
+  const sub = String(subCategory || "").trim();
+  if (!sub) return 0;
+
+  if (collection === "Нихоах") {
+    const volMatch = sub.match(/^том\s*0*(\d+)$/i);
+    if (volMatch) return 100 + parseInt(volMatch[1], 10);
+    return 9000;
+  }
+
+  if (collection === "Сефер а-Нигуним (Липскер)") {
+    const volMatch = sub.match(/том\s*0*(\d+)/i);
+    const volRank = volMatch ? parseInt(volMatch[1], 10) * 10000 : 90000;
+    const rangeMatch = sub.match(/\(([\u05D0-\u05EA]+)[–\-]/);
+    const hebRank = rangeMatch ? parseHebrewGematria(rangeMatch[1]) : 9999;
+    return volRank + hebRank;
+  }
+
+  if (collection === "Молитвы Ребе") {
+    if (/^тфилат менахем/i.test(sub)) return 1;
+    if (/^шахарит/i.test(sub)) return 2;
+    if (/^редкие/i.test(sub)) return 3;
+    return 10;
+  }
+
+  if (collection === "Капителах Ребе (Теилим)") {
+    if (/^оригинальные/i.test(sub)) return 1;
+    if (/по главам/i.test(sub)) return 2;
+    if (/по пасукам/i.test(sub)) return 3;
+    if (/ширу ло/i.test(sub)) return 4;
+    return 10;
+  }
+
+  if (collection === "Фарбренген с Ребе") {
+    const discMatch = sub.match(/диск\s*0*(\d+)/i);
+    if (discMatch) return 100 + parseInt(discMatch[1], 10);
+    return 500;
+  }
+
+  return 0;
+}
+
+function compareNigunSubCategories(collection, a, b) {
+  if (a === b) return 0;
+  if (!a) return -1;
+  if (!b) return 1;
+  const ra = getNigunSubCategoryRank(collection, a);
+  const rb = getNigunSubCategoryRank(collection, b);
+  if (ra !== rb) return ra - rb;
+  return a.localeCompare(b, "ru", { numeric: true });
+}
+
+function getNigunTrackSortKey(track) {
+  const rawAudio = String(track?.audio || "");
+  if (/^r2:/i.test(rawAudio)) {
+    return rawAudio.slice(3).split("/").pop() || track.title || "";
+  }
+  const idPrefix = Number(track?.id) > 0 ? `${String(track.id).padStart(4, "0")} ` : "";
+  return `${idPrefix}${track?.title || ""}`;
+}
+
+function compareNigunTracksDefault(a, b, r2Configured, prioritizePlayableFirst) {
+  if (!r2Configured && prioritizePlayableFirst) {
+    const pa = isTrackPlayable(a) ? 0 : 1;
+    const pb = isTrackPlayable(b) ? 0 : 1;
+    if (pa !== pb) return pa - pb;
+  }
+
+  const ca = getNigunCollectionRank(a.collection);
+  const cb = getNigunCollectionRank(b.collection);
+  if (ca !== cb) return ca - cb;
+
+  if (a.collection !== b.collection) {
+    return a.collection.localeCompare(b.collection, "ru", { numeric: true });
+  }
+
+  const subCmp = compareNigunSubCategories(a.collection, a.subCategory, b.subCategory);
+  if (subCmp !== 0) return subCmp;
+
+  if (!r2Configured && !prioritizePlayableFirst) {
+    const pa = isTrackPlayable(a) ? 0 : 1;
+    const pb = isTrackPlayable(b) ? 0 : 1;
+    if (pa !== pb) return pa - pb;
+  }
+
+  if (a.collection === "Сефер а-Нигуним (Липскер)") {
+    const ga = (a.title || "").match(/^([\u05D0-\u05EA]+)(?:\s|$)/);
+    const gb = (b.title || "").match(/^([\u05D0-\u05EA]+)(?:\s|$)/);
+    if (ga && gb) {
+      const va = parseHebrewGematria(ga[1]);
+      const vb = parseHebrewGematria(gb[1]);
+      if (va !== vb) return va - vb;
+    }
+  }
+
+  return getNigunTrackSortKey(a).localeCompare(getNigunTrackSortKey(b), "ru", { numeric: true });
 }
 
 // ================= МОИ ПЛЕЙЛИСТЫ НИГУНОВ (localStorage) =================
@@ -2714,30 +3293,44 @@ function buildNigunRowElement(item, index, playQueue, options = {}) {
   row.className = "nigun-row";
   row.dataset.trackKey = item.key;
 
+  const resolvedSrc = resolveAudioSrc(item.audio);
+  const isR2Pending = !resolvedSrc && String(item.audio || "").startsWith("r2:");
+  if (isR2Pending) {
+    row.classList.add("is-pending-r2");
+  }
+
   if (item.key === currentTrackKey) {
     row.classList.add("active-track");
-    if (!nigunAudio.paused) row.classList.add("playing");
+    if (isAudioPlaybackActive()) row.classList.add("playing");
   }
+
+  const notifyPendingR2 = () => {
+    showAtoToast(`Трек «${item.title || "Нигун"}» ожидает подключения Cloudflare R2`);
+  };
 
   const playBtn = document.createElement("button");
   playBtn.type = "button";
   playBtn.className = "nigun-row-play";
-  playBtn.setAttribute("aria-label", `Слушать ${item.title}`);
-  playBtn.textContent = (item.key === currentTrackKey && !nigunAudio.paused) ? "❚❚" : "▶";
-  playBtn.onclick = () => {
-    if (item.key === currentTrackKey && nigunAudio.src) {
-      if (nigunAudio.paused) {
-        nigunAudio.play();
+  if (isR2Pending) {
+    playBtn.textContent = "◷";
+    playBtn.title = "Ожидает подключения Cloudflare R2";
+    playBtn.setAttribute("aria-label", `${item.title} — скоро в R2`);
+    playBtn.setAttribute("aria-disabled", "true");
+    playBtn.onclick = (e) => {
+      e.stopPropagation();
+      notifyPendingR2();
+    };
+  } else {
+    playBtn.setAttribute("aria-label", `Слушать ${item.title}`);
+    playBtn.textContent = (item.key === currentTrackKey && isAudioPlaybackActive()) ? "❚❚" : "▶";
+    playBtn.onclick = () => {
+      if (item.key === currentTrackKey && nigunAudio.src) {
+        toggleActiveAudioPlayback();
       } else {
-        nigunAudio.pause();
+        playNigunFromList(item, playQueue);
       }
-      const barBtn = document.getElementById("nigunPlayPauseBtn");
-      if (barBtn) barBtn.textContent = nigunAudio.paused ? "▶" : "❚❚";
-      updateActiveTrackHighlight();
-    } else {
-      playNigunFromList(item, playQueue);
-    }
-  };
+    };
+  }
 
   const numEl = document.createElement("span");
   numEl.className = "nigun-row-num";
@@ -2745,38 +3338,60 @@ function buildNigunRowElement(item, index, playQueue, options = {}) {
 
   const infoWrap = document.createElement("div");
   infoWrap.className = "nigun-row-info";
-  infoWrap.onclick = () => playNigunFromList(item, playQueue);
+  infoWrap.onclick = () => {
+    if (isR2Pending) {
+      notifyPendingR2();
+      return;
+    }
+    if (item.key === currentTrackKey && nigunAudio.src) {
+      toggleActiveAudioPlayback();
+    } else {
+      playNigunFromList(item, playQueue);
+    }
+  };
 
   const titleEl = document.createElement("div");
   titleEl.className = "nigun-row-title";
-  titleEl.textContent = item.title;
+  appendBidiSafeText(titleEl, item.title);
   infoWrap.appendChild(titleEl);
 
-  const tagLabel = options.showFullTag
-    ? (item.subCategory ? `${item.collection} • ${item.subCategory}` : item.collection)
-    : (item.subCategory || item.collection);
-  if (tagLabel) {
+  const subMetaParts = [];
+  if (options.showFullTag) {
+    if (item.collection) subMetaParts.push(item.collection);
+    if (item.subCategory && item.subCategory !== item.collection) subMetaParts.push(item.subCategory);
+  } else if (item.subCategory) {
+    subMetaParts.push(item.subCategory);
+  } else if (item.collection) {
+    subMetaParts.push(item.collection);
+  }
+  const artistClean = String(item.artist || "").trim();
+  const skipRedundantArtist = item.collection === "Нихоах" && /^(нихоах|nichoach)$/i.test(artistClean);
+  if (artistClean && !skipRedundantArtist && !subMetaParts.some(p => p.toLowerCase() === artistClean.toLowerCase())) {
+    subMetaParts.push(artistClean);
+  }
+  if (subMetaParts.length > 0) {
     const subMeta = document.createElement("div");
     subMeta.className = "nigun-row-submeta";
-    subMeta.textContent = tagLabel;
+    appendBidiSafeText(subMeta, subMetaParts.join(" • "));
     infoWrap.appendChild(subMeta);
   }
 
   const actionsWrap = document.createElement("div");
   actionsWrap.className = "nigun-row-actions";
 
-  const resolvedArticle = resolveNigunArticle(item);
-  if (resolvedArticle) {
-    const artBtn = document.createElement("button");
-    artBtn.type = "button";
-    artBtn.className = "nigun-row-article";
-    artBtn.title = `Читать статью: ${resolvedArticle.title}`;
-    artBtn.textContent = "Статья";
-    artBtn.onclick = (e) => {
-      e.stopPropagation();
-      openPdfReader(resolvedArticle.title, resolvedArticle.url, resolvedArticle.slug);
-    };
-    actionsWrap.appendChild(artBtn);
+  if (item.durationSec > 0) {
+    const durBadge = document.createElement("span");
+    durBadge.className = "nigun-row-dur";
+    durBadge.textContent = formatAudioTime(item.durationSec);
+    actionsWrap.appendChild(durBadge);
+  }
+
+  if (isR2Pending) {
+    const pendingBadge = document.createElement("span");
+    pendingBadge.className = "nigun-pending-badge";
+    pendingBadge.textContent = "Скоро R2";
+    pendingBadge.title = "Аудиофайл откроется после подключения бакета Cloudflare R2";
+    actionsWrap.appendChild(pendingBadge);
   }
 
   const addPlBtn = document.createElement("button");
@@ -2806,6 +3421,27 @@ function buildNigunRowElement(item, index, playQueue, options = {}) {
   };
   actionsWrap.appendChild(favBtn);
 
+  const secondaryWrap = document.createElement("div");
+  secondaryWrap.className = "nigun-row-secondary";
+
+  const moreMenu = document.createElement("div");
+  moreMenu.className = "nigun-row-more-menu";
+
+  const resolvedArticle = resolveNigunArticle(item);
+  if (resolvedArticle) {
+    const artBtn = document.createElement("button");
+    artBtn.type = "button";
+    artBtn.className = "nigun-row-article";
+    artBtn.title = `Читать статью: ${resolvedArticle.title}`;
+    artBtn.textContent = "Статья";
+    artBtn.onclick = (e) => {
+      e.stopPropagation();
+      closeNigunPopovers();
+      openPdfReader(resolvedArticle.title, resolvedArticle.url, resolvedArticle.slug);
+    };
+    moreMenu.appendChild(artBtn);
+  }
+
   const shareBtn = document.createElement("button");
   shareBtn.type = "button";
   shareBtn.className = "nigun-row-share compact-icon-btn";
@@ -2817,9 +3453,8 @@ function buildNigunRowElement(item, index, playQueue, options = {}) {
     e.stopPropagation();
     copyShareUrlToClipboard(item.key, shareBtn, "🔗");
   };
-  actionsWrap.appendChild(shareBtn);
+  moreMenu.appendChild(shareBtn);
 
-  const resolvedSrc = resolveAudioSrc(item.audio);
   if (resolvedSrc) {
     const dlLink = document.createElement("a");
     dlLink.href = resolvedSrc;
@@ -2829,7 +3464,7 @@ function buildNigunRowElement(item, index, playQueue, options = {}) {
     dlLink.setAttribute("aria-label", `Скачать ${item.title}`);
     dlLink.textContent = "⬇";
     dlLink.onclick = (e) => e.stopPropagation();
-    actionsWrap.appendChild(dlLink);
+    moreMenu.appendChild(dlLink);
   }
 
   if (options.playlistId) {
@@ -2841,12 +3476,33 @@ function buildNigunRowElement(item, index, playQueue, options = {}) {
     rmBtn.textContent = "✕";
     rmBtn.onclick = (e) => {
       e.stopPropagation();
+      closeNigunPopovers();
       removeTrackFromPlaylist(options.playlistId, item.key);
       showAtoToast("Трек убран из плейлиста");
       renderContent();
     };
-    actionsWrap.appendChild(rmBtn);
+    moreMenu.appendChild(rmBtn);
   }
+
+  const moreBtn = document.createElement("button");
+  moreBtn.type = "button";
+  moreBtn.className = "nigun-row-more-btn";
+  moreBtn.setAttribute("aria-label", "Дополнительные действия");
+  moreBtn.setAttribute("aria-expanded", "false");
+  moreBtn.textContent = "⋯";
+  moreBtn.onclick = (e) => {
+    e.stopPropagation();
+    const wasOpen = moreMenu.classList.contains("open");
+    closeNigunPopovers();
+    if (!wasOpen) {
+      moreMenu.classList.add("open");
+      moreBtn.setAttribute("aria-expanded", "true");
+      row.classList.add("menu-open");
+    }
+  };
+
+  secondaryWrap.append(moreMenu, moreBtn);
+  actionsWrap.appendChild(secondaryWrap);
 
   row.append(playBtn, numEl, infoWrap, actionsWrap);
   return row;
@@ -2919,6 +3575,8 @@ function renderPlaylistsView(area, enriched) {
   const selected = playlists.find(p => p.id === currentSelectedPlaylistId) || playlists[0];
   const byKey = new Map(enriched.map(t => [t.key, t]));
   const playlistTracks = selected.trackKeys.map(k => byKey.get(k)).filter(Boolean);
+  const playablePlaylistTracks = playlistTracks.filter(isTrackPlayable);
+  const r2Configured = Boolean(getR2AudioBaseUrl());
 
   const plCard = document.createElement("section");
   plCard.className = "playlist-active-card";
@@ -2964,30 +3622,39 @@ function renderPlaylistsView(area, enriched) {
     titleEl.textContent = selected.name;
     const countEl = document.createElement("span");
     countEl.className = "playlist-active-count";
-    countEl.textContent = `Треков: ${playlistTracks.length}`;
+    countEl.textContent = !r2Configured && playablePlaylistTracks.length < playlistTracks.length
+      ? `Треков: ${playlistTracks.length} (доступно: ${playablePlaylistTracks.length})`
+      : `Треков: ${playlistTracks.length}`;
     titleWrap.append(titleEl, countEl);
 
     const plActions = document.createElement("div");
     plActions.className = "playlist-active-actions";
 
     if (playlistTracks.length > 0) {
+      const hasPlayable = playablePlaylistTracks.length > 0;
       const playSeqBtn = document.createElement("button");
       playSeqBtn.type = "button";
       playSeqBtn.className = "quote-btn primary";
       playSeqBtn.textContent = "▶ По очереди";
+      playSeqBtn.disabled = !hasPlayable;
+      if (!hasPlayable) playSeqBtn.title = "Треки этого плейлиста ожидают подключения Cloudflare R2";
       playSeqBtn.onclick = () => {
+        if (!hasPlayable) return;
         setAudioShuffleState(false);
-        playNigunFromList(playlistTracks[0], playlistTracks);
+        playNigunFromList(playablePlaylistTracks[0], playablePlaylistTracks);
       };
 
       const playShufBtn = document.createElement("button");
       playShufBtn.type = "button";
       playShufBtn.className = "quote-btn";
       playShufBtn.textContent = "⇄ Случайный порядок";
+      playShufBtn.disabled = !hasPlayable;
+      if (!hasPlayable) playShufBtn.title = "Треки этого плейлиста ожидают подключения Cloudflare R2";
       playShufBtn.onclick = () => {
+        if (!hasPlayable) return;
         setAudioShuffleState(true);
-        const rndIdx = Math.floor(Math.random() * playlistTracks.length);
-        playNigunFromList(playlistTracks[rndIdx], playlistTracks);
+        const rndIdx = Math.floor(Math.random() * playablePlaylistTracks.length);
+        playNigunFromList(playablePlaylistTracks[rndIdx], playablePlaylistTracks);
       };
 
       plActions.append(playSeqBtn, playShufBtn);
@@ -3059,30 +3726,51 @@ function renderPlaylistsView(area, enriched) {
   area.appendChild(shell);
 }
 
+function getNigunCollectionRank(colName) {
+  const idx = NIGUN_COLLECTION_ORDER.indexOf(colName);
+  return idx >= 0 ? idx : NIGUN_COLLECTION_ORDER.length + 1;
+}
+
 function renderNigunimSection(area, query) {
   area.innerHTML = "";
 
-  const enriched = allNigunim.map(item => {
-    const meta = parseNigunCategory(item.category);
-    return {
-      ...item,
-      collection: meta.collection,
-      subCategory: meta.subCategory
-    };
-  });
-
+  const enriched = allNigunim.map(enrichNigunItem);
   const playlistsCount = getPlaylistsState().playlists.length;
   const favNigunCount = enriched.filter(isNigunBookmarked).length;
+  const r2TracksCount = enriched.filter(item => item.source === "r2").length;
+  const r2Configured = Boolean(getR2AudioBaseUrl());
+  const totalPlayableCount = enriched.filter(isTrackPlayable).length;
+  const totalDurHours = Math.round(enriched.reduce((acc, t) => acc + (Number(t.durationSec) || 0), 0) / 3600);
 
-  // Верхний компактный переключатель: Все треки | Мои плейлисты | Избранное
+  const collectionCounts = new Map();
+  const collectionPlayableCounts = new Map();
+  const mergedSectionKeys = new Set();
+  enriched.forEach(item => {
+    collectionCounts.set(item.collection, (collectionCounts.get(item.collection) || 0) + 1);
+    if (isTrackPlayable(item)) {
+      collectionPlayableCounts.set(item.collection, (collectionPlayableCounts.get(item.collection) || 0) + 1);
+    }
+    mergedSectionKeys.add(`${item.collection}:::${item.subCategory || ""}`);
+  });
+  const collections = [...collectionCounts.keys()].sort((a, b) => {
+    const ra = getNigunCollectionRank(a);
+    const rb = getNigunCollectionRank(b);
+    return ra !== rb ? ra - rb : a.localeCompare(b, "ru", { numeric: true });
+  });
+  const actualMergedSections = mergedSectionKeys.size;
+
+  // Компактная шапка раздела: переключатель режимов + статус R2/доступности
+  const hubHeader = document.createElement("div");
+  hubHeader.className = "nigun-hub-header";
+
   const topSwitch = document.createElement("div");
   topSwitch.className = "section-segmented-switch";
   topSwitch.setAttribute("role", "tablist");
   topSwitch.setAttribute("aria-label", "Режимы раздела Нигуним");
 
   [
-    { id: "ALL", label: `Все треки (${enriched.length})` },
-    { id: "PLAYLISTS", label: `Мои плейлисты (${playlistsCount})` },
+    { id: "ALL", label: `Все (${enriched.length})` },
+    { id: "PLAYLISTS", label: `Плейлисты (${playlistsCount})` },
     { id: "FAVORITES", label: `★ Избранное (${favNigunCount})` }
   ].forEach(tab => {
     const btn = document.createElement("button");
@@ -3093,42 +3781,122 @@ function renderNigunimSection(area, query) {
     btn.textContent = tab.label;
     btn.onclick = () => {
       currentNigunTab = tab.id;
+      nigunR2InfoOpen = false;
+      nigunRenderLimit = 80;
       renderContent();
     };
     topSwitch.appendChild(btn);
   });
-  area.appendChild(topSwitch);
+  hubHeader.appendChild(topSwitch);
+
+  if (r2TracksCount > 0) {
+    const hubStatus = document.createElement("div");
+    hubStatus.className = "nigun-hub-status";
+
+    if (!r2Configured) {
+      const playablePill = document.createElement("button");
+      playablePill.type = "button";
+      playablePill.className = currentNigunOnlyPlayable ? "nigun-r2-pill active" : "nigun-r2-pill";
+      playablePill.setAttribute("aria-pressed", currentNigunOnlyPlayable ? "true" : "false");
+      playablePill.textContent = `▶ Доступно сейчас: ${totalPlayableCount}`;
+      playablePill.title = "Показать только нигуны, доступные для воспроизведения прямо сейчас";
+      playablePill.onclick = () => {
+        if (currentNigunTab === "PLAYLISTS") {
+          currentNigunTab = "ALL";
+          currentNigunOnlyPlayable = true;
+        } else {
+          currentNigunOnlyPlayable = !currentNigunOnlyPlayable;
+        }
+        if (currentNigunOnlyPlayable && currentNigunCollection !== "ALL" && (collectionPlayableCounts.get(currentNigunCollection) || 0) === 0) {
+          currentNigunCollection = "ALL";
+          currentNigunCategory = "ALL";
+        }
+        nigunRenderLimit = 80;
+        renderContent();
+      };
+
+      const infoBtn = document.createElement("button");
+      infoBtn.type = "button";
+      infoBtn.className = nigunR2InfoOpen ? "nigun-r2-info-btn active" : "nigun-r2-info-btn";
+      infoBtn.textContent = "Архив R2 ⓘ";
+      infoBtn.setAttribute("aria-expanded", nigunR2InfoOpen ? "true" : "false");
+
+      const popover = document.createElement("div");
+      popover.className = nigunR2InfoOpen ? "nigun-r2-popover open" : "nigun-r2-popover";
+      popover.hidden = !nigunR2InfoOpen;
+      popover.setAttribute("role", "status");
+      popover.textContent = `Каталог объединяет ${enriched.length} нигунов по ${collections.length} сборникам и ${actualMergedSections} разделам. Сейчас воспроизводится ${totalPlayableCount} треков из кэша «Нихоах»; ещё ${r2TracksCount} записей подключатся после активации бакета Cloudflare R2.`;
+
+      infoBtn.onclick = (e) => {
+        e.stopPropagation();
+        const nextOpen = popover.hidden;
+        closeNigunPopovers();
+        nigunR2InfoOpen = nextOpen;
+        popover.hidden = !nextOpen;
+        popover.classList.toggle("open", nextOpen);
+        infoBtn.classList.toggle("active", nextOpen);
+        infoBtn.setAttribute("aria-expanded", nextOpen ? "true" : "false");
+      };
+
+      hubStatus.append(playablePill, infoBtn, popover);
+    } else {
+      const metaSpan = document.createElement("span");
+      metaSpan.className = "nigun-r2-meta";
+      metaSpan.textContent = `${enriched.length} • ${collections.length} сборников${totalDurHours > 0 ? ` • ${totalDurHours} ч` : ""}`;
+      hubStatus.appendChild(metaSpan);
+    }
+
+    hubHeader.appendChild(hubStatus);
+  }
+
+  area.appendChild(hubHeader);
 
   if (currentNigunTab === "PLAYLISTS") {
     renderPlaylistsView(area, enriched);
     return;
   }
 
-  const collectionCounts = new Map();
-  enriched.forEach(item => {
-    collectionCounts.set(item.collection, (collectionCounts.get(item.collection) || 0) + 1);
-  });
-  const collections = [...collectionCounts.keys()];
-
   if (currentNigunCollection !== "ALL" && !collectionCounts.has(currentNigunCollection)) {
     currentNigunCollection = "ALL";
     currentNigunCategory = "ALL";
   }
+
+  let uniqueSubCats = [];
+  let subCounts = new Map();
+  let subPlayableCounts = new Map();
+  let inCollectionCount = 0;
 
   if (currentNigunTab === "ALL") {
     const collectionsBar = document.createElement("div");
     collectionsBar.className = "sub-filters nigun-collections-bar";
 
     ["ALL", ...collections].forEach(col => {
+      const totalCnt = col === "ALL" ? enriched.length : (collectionCounts.get(col) || 0);
+      const playableCnt = col === "ALL" ? totalPlayableCount : (collectionPlayableCounts.get(col) || 0);
+      const isColPending = col !== "ALL" && !r2Configured && playableCnt === 0;
+
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = currentNigunCollection === col ? "sub-btn active" : "sub-btn";
-      btn.textContent = col === "ALL"
-        ? "Все сборники"
-        : `${col} (${collectionCounts.get(col)})`;
+      btn.className = "nigun-col-chip"
+        + (currentNigunCollection === col ? " active" : "")
+        + (isColPending ? " is-r2-pending" : "");
+
+      if (col === "ALL") {
+        btn.textContent = `Все (${totalCnt})`;
+      } else if (!r2Configured && playableCnt > 0 && playableCnt < totalCnt) {
+        btn.textContent = `${col} (${playableCnt}✓ / ${totalCnt})`;
+      } else {
+        btn.textContent = `${col} (${totalCnt})`;
+      }
+
       btn.onclick = () => {
         currentNigunCollection = col;
         currentNigunCategory = "ALL";
+        currentNigunTheme = "ALL";
+        if (isColPending && currentNigunOnlyPlayable) {
+          currentNigunOnlyPlayable = false;
+        }
+        nigunRenderLimit = 80;
         renderContent();
       };
       collectionsBar.appendChild(btn);
@@ -3136,35 +3904,29 @@ function renderNigunimSection(area, query) {
     area.appendChild(collectionsBar);
 
     if (currentNigunCollection !== "ALL") {
-      const inCollection = enriched.filter(item => item.collection === currentNigunCollection);
-      const uniqueSubCats = [...new Set(inCollection.map(item => item.subCategory).filter(Boolean))]
-        .sort((a, b) => a.localeCompare(b, "ru", { numeric: true }));
-
-      if (uniqueSubCats.length > 0) {
-        if (currentNigunCategory !== "ALL" && !uniqueSubCats.includes(currentNigunCategory)) {
-          currentNigunCategory = "ALL";
+      const inCollection = enriched.filter(item =>
+        item.collection === currentNigunCollection && (!currentNigunOnlyPlayable || isTrackPlayable(item))
+      );
+      inCollectionCount = inCollection.length;
+      inCollection.forEach(item => {
+        if (item.subCategory) {
+          subCounts.set(item.subCategory, (subCounts.get(item.subCategory) || 0) + 1);
+          if (isTrackPlayable(item)) {
+            subPlayableCounts.set(item.subCategory, (subPlayableCounts.get(item.subCategory) || 0) + 1);
+          }
         }
+      });
+      uniqueSubCats = [...subCounts.keys()]
+        .sort((a, b) => compareNigunSubCategories(currentNigunCollection, a, b));
 
-        const volumesBar = document.createElement("div");
-        volumesBar.className = "sub-filters nigun-volumes-bar";
-
-        ["ALL", ...uniqueSubCats].forEach(sub => {
-          const btn = document.createElement("button");
-          btn.type = "button";
-          btn.className = currentNigunCategory === sub ? "sub-btn active" : "sub-btn";
-          btn.textContent = sub === "ALL" ? `Все тома (${inCollection.length})` : sub;
-          btn.onclick = () => {
-            currentNigunCategory = sub;
-            renderContent();
-          };
-          volumesBar.appendChild(btn);
-        });
-        area.appendChild(volumesBar);
+      if (currentNigunCategory !== "ALL" && !subCounts.has(currentNigunCategory)) {
+        currentNigunCategory = "ALL";
       }
     }
   }
 
-  const filtered = enriched.filter(item => {
+  // Пул до фильтрации по теме (с учётом режима доступности)
+  const preThemePool = enriched.filter(item => {
     const matchTab = currentNigunTab === "FAVORITES"
       ? isNigunBookmarked(item)
       : (currentNigunCollection === "ALL" || item.collection === currentNigunCollection);
@@ -3172,51 +3934,274 @@ function renderNigunimSection(area, query) {
       || currentNigunCollection === "ALL"
       || currentNigunCategory === "ALL"
       || item.subCategory === currentNigunCategory;
+    const matchPlayable = !currentNigunOnlyPlayable || isTrackPlayable(item);
+    return matchTab && matchSub && matchPlayable;
+  });
+
+  const themeCounts = new Map();
+  preThemePool.forEach(item => {
+    const th = item.theme || "Общие нигуним";
+    themeCounts.set(th, (themeCounts.get(th) || 0) + 1);
+  });
+  const availableThemes = [...themeCounts.keys()].sort((a, b) => (themeCounts.get(b) || 0) - (themeCounts.get(a) || 0));
+  if (currentNigunTheme !== "ALL" && !themeCounts.has(currentNigunTheme)) {
+    currentNigunTheme = "ALL";
+  }
+
+  const showThemeFilter = availableThemes.length > 1;
+
+  // Единая компактная панель: Раздел/Том (◀ select ▶) + Тема + Сортировка + Сброс
+  const controlsRow = document.createElement("div");
+  controlsRow.className = "nigun-controls-row";
+
+  if (currentNigunTab === "ALL" && currentNigunCollection !== "ALL" && uniqueSubCats.length > 0) {
+    const sectionGroup = document.createElement("div");
+    sectionGroup.className = "nigun-section-group";
+
+    const sectionOrder = ["ALL", ...uniqueSubCats];
+    const activeIdx = Math.max(0, sectionOrder.indexOf(currentNigunCategory));
+
+    const prevBtn = document.createElement("button");
+    prevBtn.type = "button";
+    prevBtn.className = "nigun-step-btn";
+    prevBtn.textContent = "◀";
+    prevBtn.title = "Предыдущий раздел";
+    prevBtn.setAttribute("aria-label", "Предыдущий раздел");
+    prevBtn.disabled = activeIdx <= 0;
+    prevBtn.onclick = () => {
+      if (activeIdx <= 0) return;
+      currentNigunCategory = sectionOrder[activeIdx - 1];
+      nigunRenderLimit = 80;
+      renderContent();
+    };
+
+    const sectionSelect = document.createElement("select");
+    sectionSelect.className = "nigun-filter-select nigun-section-select";
+    sectionSelect.setAttribute("aria-label", currentNigunCollection === "Нихоах" ? "Выбор тома" : "Выбор раздела");
+
+    const allSubLabel = currentNigunCollection === "Нихоах"
+      ? `Все тома (${inCollectionCount})`
+      : `Все разделы (${inCollectionCount})`;
+
+    sectionOrder.forEach(sub => {
+      const opt = document.createElement("option");
+      opt.value = sub;
+      if (sub === "ALL") {
+        opt.textContent = allSubLabel;
+      } else {
+        const subTotal = subCounts.get(sub) || 0;
+        const subPlayable = subPlayableCounts.get(sub) || 0;
+        if (!r2Configured && subPlayable > 0 && subPlayable < subTotal) {
+          opt.textContent = `${sub} (${subPlayable}✓ / ${subTotal})`;
+        } else if (!r2Configured && subPlayable > 0) {
+          opt.textContent = `${sub} (${subTotal}✓)`;
+        } else {
+          opt.textContent = `${sub} (${subTotal})`;
+        }
+      }
+      sectionSelect.appendChild(opt);
+    });
+
+    sectionSelect.value = currentNigunCategory;
+    sectionSelect.onchange = () => {
+      currentNigunCategory = sectionSelect.value;
+      nigunRenderLimit = 80;
+      renderContent();
+    };
+
+    const nextBtn = document.createElement("button");
+    nextBtn.type = "button";
+    nextBtn.className = "nigun-step-btn";
+    nextBtn.textContent = "▶";
+    nextBtn.title = "Следующий раздел";
+    nextBtn.setAttribute("aria-label", "Следующий раздел");
+    nextBtn.disabled = activeIdx >= sectionOrder.length - 1;
+    nextBtn.onclick = () => {
+      if (activeIdx >= sectionOrder.length - 1) return;
+      currentNigunCategory = sectionOrder[activeIdx + 1];
+      nigunRenderLimit = 80;
+      renderContent();
+    };
+
+    sectionGroup.append(prevBtn, sectionSelect, nextBtn);
+    controlsRow.appendChild(sectionGroup);
+  }
+
+  if (showThemeFilter) {
+    const themeWrap = document.createElement("label");
+    themeWrap.className = "nigun-select-group";
+    const themeLbl = document.createElement("span");
+    themeLbl.className = "nigun-select-label";
+    themeLbl.textContent = "Тема:";
+    const themeSelect = document.createElement("select");
+    themeSelect.className = "nigun-filter-select";
+    themeSelect.setAttribute("aria-label", "Фильтр по теме нигуна");
+
+    const optAll = document.createElement("option");
+    optAll.value = "ALL";
+    optAll.textContent = `Все темы (${preThemePool.length})`;
+    themeSelect.appendChild(optAll);
+
+    availableThemes.forEach(th => {
+      const opt = document.createElement("option");
+      opt.value = th;
+      opt.textContent = `${th} (${themeCounts.get(th)})`;
+      themeSelect.appendChild(opt);
+    });
+    themeSelect.value = currentNigunTheme;
+    themeSelect.onchange = () => {
+      currentNigunTheme = themeSelect.value;
+      nigunRenderLimit = 80;
+      renderContent();
+    };
+    themeWrap.append(themeLbl, themeSelect);
+    controlsRow.appendChild(themeWrap);
+  }
+
+  const sortWrap = document.createElement("label");
+  sortWrap.className = "nigun-select-group";
+  const sortLbl = document.createElement("span");
+  sortLbl.className = "nigun-select-label";
+  sortLbl.textContent = "Сортировка:";
+  const sortSelect = document.createElement("select");
+  sortSelect.className = "nigun-filter-select";
+  sortSelect.setAttribute("aria-label", "Сортировка нигунов");
+  [
+    { id: "DEFAULT", label: "По разделам" },
+    { id: "TITLE", label: "По названию (А–Я)" },
+    { id: "SHORT", label: "Сначала короткие" },
+    { id: "LONG", label: "Сначала длинные" }
+  ].forEach(optDef => {
+    const opt = document.createElement("option");
+    opt.value = optDef.id;
+    opt.textContent = optDef.label;
+    sortSelect.appendChild(opt);
+  });
+  sortSelect.value = currentNigunSort;
+  sortSelect.onchange = () => {
+    currentNigunSort = sortSelect.value;
+    nigunRenderLimit = 80;
+    renderContent();
+  };
+  sortWrap.append(sortLbl, sortSelect);
+  controlsRow.appendChild(sortWrap);
+
+  const hasActiveFilter = currentNigunCollection !== "ALL"
+    || currentNigunCategory !== "ALL"
+    || currentNigunTheme !== "ALL"
+    || currentNigunSort !== "DEFAULT"
+    || currentNigunOnlyPlayable
+    || Boolean(query);
+
+  if (hasActiveFilter) {
+    const resetBtn = document.createElement("button");
+    resetBtn.type = "button";
+    resetBtn.className = "sub-btn nigun-reset-btn";
+    resetBtn.textContent = "Сбросить";
+    resetBtn.onclick = () => {
+      currentNigunCollection = "ALL";
+      currentNigunCategory = "ALL";
+      currentNigunTheme = "ALL";
+      currentNigunSort = "DEFAULT";
+      currentNigunOnlyPlayable = false;
+      nigunRenderLimit = 80;
+      const searchEl = document.getElementById("searchInput");
+      if (searchEl && searchEl.value) searchEl.value = "";
+      renderContent();
+    };
+    controlsRow.appendChild(resetBtn);
+  }
+  area.appendChild(controlsRow);
+
+  const filtered = preThemePool.filter(item => {
+    const matchTheme = currentNigunTheme === "ALL" || item.theme === currentNigunTheme;
     const matchQuery = !query ||
       item.title.toLowerCase().includes(query) ||
+      (item.artist || "").toLowerCase().includes(query) ||
       item.collection.toLowerCase().includes(query) ||
       item.subCategory.toLowerCase().includes(query) ||
-      item.category.toLowerCase().includes(query);
-    return matchTab && matchSub && matchQuery;
+      (item.theme || "").toLowerCase().includes(query) ||
+      (item.category || "").toLowerCase().includes(query);
+    return matchTheme && matchQuery;
   });
+
+  if (currentNigunSort === "TITLE") {
+    filtered.sort((a, b) => a.title.localeCompare(b.title, "ru", { numeric: true }));
+  } else if (currentNigunSort === "SHORT") {
+    filtered.sort((a, b) => {
+      const da = a.durationSec > 0 ? a.durationSec : Number.MAX_SAFE_INTEGER;
+      const db = b.durationSec > 0 ? b.durationSec : Number.MAX_SAFE_INTEGER;
+      return da !== db ? da - db : a.title.localeCompare(b.title, "ru", { numeric: true });
+    });
+  } else if (currentNigunSort === "LONG") {
+    filtered.sort((a, b) => {
+      const da = a.durationSec > 0 ? a.durationSec : -1;
+      const db = b.durationSec > 0 ? b.durationSec : -1;
+      return db !== da ? db - da : a.title.localeCompare(b.title, "ru", { numeric: true });
+    });
+  } else {
+    const prioritizePlayableFirst = currentNigunCollection === "ALL" && currentNigunTab === "ALL";
+    filtered.sort((a, b) => compareNigunTracksDefault(a, b, r2Configured, prioritizePlayableFirst));
+  }
 
   if (filtered.length === 0) {
     const emptyBox = document.createElement("div");
     emptyBox.className = "status-box";
     emptyBox.textContent = currentNigunTab === "FAVORITES"
-      ? "В избранном пока нет нигунов. Нажмите ☆ рядом с любым нигуном, чтобы сохранить его."
+      ? (currentNigunOnlyPlayable
+          ? "В избранном нет треков, доступных для воспроизведения прямо сейчас."
+          : "В избранном пока нет нигунов. Нажмите ☆ рядом с любым нигуном, чтобы сохранить его.")
       : "Нигуны по вашему запросу не найдены";
     area.appendChild(emptyBox);
+    pendingNigunScrollKey = "";
     return;
   }
+
+  if (pendingNigunScrollKey) {
+    const targetIdx = filtered.findIndex(t => t.key === pendingNigunScrollKey);
+    if (targetIdx >= nigunRenderLimit) {
+      nigunRenderLimit = targetIdx + 20;
+    }
+  }
+
+  const playableFiltered = filtered.filter(isTrackPlayable);
+  const totalDurSec = filtered.reduce((acc, t) => acc + (Number(t.durationSec) || 0), 0);
+  const durHours = totalDurSec >= 3600 ? ` • ${(totalDurSec / 3600).toFixed(1)} ч` : "";
 
   const toolbar = document.createElement("div");
   toolbar.className = "nigun-list-toolbar";
 
   const countInfo = document.createElement("div");
   countInfo.className = "nigun-count-info";
-  countInfo.textContent = `Треков: ${filtered.length}`;
+  countInfo.textContent = `Треков: ${filtered.length}${durHours}${!r2Configured && playableFiltered.length !== filtered.length ? ` (доступно сейчас: ${playableFiltered.length})` : ""}`;
 
   const playBtns = document.createElement("div");
   playBtns.className = "nigun-toolbar-actions";
 
+  const hasPlayable = playableFiltered.length > 0;
   const playAllBtn = document.createElement("button");
   playAllBtn.type = "button";
   playAllBtn.className = "quote-btn primary";
   playAllBtn.textContent = "▶ Слушать всё";
+  playAllBtn.disabled = !hasPlayable;
+  if (!hasPlayable) playAllBtn.title = "Воспроизведение откроется после подключения Cloudflare R2";
   playAllBtn.onclick = () => {
+    if (!hasPlayable) return;
     setAudioShuffleState(false);
-    playNigunFromList(filtered[0], filtered);
+    playNigunFromList(playableFiltered[0], playableFiltered);
   };
 
   const shuffleAllBtn = document.createElement("button");
   shuffleAllBtn.type = "button";
   shuffleAllBtn.className = "quote-btn";
   shuffleAllBtn.textContent = "⇄ Вперемешку";
+  shuffleAllBtn.disabled = !hasPlayable;
+  if (!hasPlayable) shuffleAllBtn.title = "Воспроизведение откроется после подключения Cloudflare R2";
   shuffleAllBtn.onclick = () => {
+    if (!hasPlayable) return;
     setAudioShuffleState(true);
-    const rndIdx = Math.floor(Math.random() * filtered.length);
-    playNigunFromList(filtered[rndIdx], filtered);
+    const rndIdx = Math.floor(Math.random() * playableFiltered.length);
+    playNigunFromList(playableFiltered[rndIdx], playableFiltered);
   };
 
   playBtns.append(playAllBtn, shuffleAllBtn);
@@ -3226,13 +4211,57 @@ function renderNigunimSection(area, query) {
   const listWrap = document.createElement("div");
   listWrap.className = "nigun-list";
 
-  filtered.forEach((item, index) => {
-    listWrap.appendChild(buildNigunRowElement(item, index, filtered, {
-      showFullTag: currentNigunTab === "FAVORITES" || currentNigunCollection === "ALL"
-    }));
-  });
+  const initialCount = Math.min(nigunRenderLimit, filtered.length);
+  const showFullTag = currentNigunCollection === "ALL" || currentNigunTab !== "ALL" || Boolean(query);
+  for (let index = 0; index < initialCount; index++) {
+    listWrap.appendChild(buildNigunRowElement(filtered[index], index, filtered, { showFullTag }));
+  }
 
   area.appendChild(listWrap);
+
+  if (pendingNigunScrollKey) {
+    const keyToScroll = pendingNigunScrollKey;
+    pendingNigunScrollKey = "";
+    requestAnimationFrame(() => {
+      const targetRow = listWrap.querySelector(`.nigun-row[data-track-key="${CSS.escape(keyToScroll)}"]`);
+      if (targetRow) {
+        targetRow.scrollIntoView({ behavior: "smooth", block: "center" });
+        targetRow.classList.add("card-deep-highlight");
+        setTimeout(() => targetRow.classList.remove("card-deep-highlight"), 2600);
+      }
+    });
+  }
+
+  if (filtered.length > initialCount) {
+    const loadMoreWrap = document.createElement("div");
+    loadMoreWrap.className = "nigun-load-more-wrap";
+    const loadMoreBtn = document.createElement("button");
+    loadMoreBtn.type = "button";
+    loadMoreBtn.className = "quote-btn nigun-load-more-btn";
+    const updateMoreLabel = (shownCount) => {
+      const remaining = filtered.length - shownCount;
+      const nextStep = Math.min(80, remaining);
+      loadMoreBtn.textContent = `Показать ещё ${nextStep} (осталось ${remaining})`;
+    };
+    updateMoreLabel(initialCount);
+
+    let renderedCount = initialCount;
+    loadMoreBtn.onclick = () => {
+      const nextEnd = Math.min(filtered.length, renderedCount + 80);
+      for (let i = renderedCount; i < nextEnd; i++) {
+        listWrap.appendChild(buildNigunRowElement(filtered[i], i, filtered, { showFullTag }));
+      }
+      renderedCount = nextEnd;
+      nigunRenderLimit = renderedCount;
+      if (renderedCount >= filtered.length) {
+        loadMoreWrap.remove();
+      } else {
+        updateMoreLabel(renderedCount);
+      }
+    };
+    loadMoreWrap.appendChild(loadMoreBtn);
+    area.appendChild(loadMoreWrap);
+  }
 }
 function buildCardElement(item, isIssue, animIndex) {
   const card = document.createElement("article");
@@ -3730,6 +4759,15 @@ function renderContent() {
     return;
   }
 
+  if (currentMode === "HEBREW") {
+    if (typeof window.renderHebrewCourseSection === "function") {
+      window.renderHebrewCourseSection(area);
+    } else {
+      area.innerHTML = '<div class="status-box">Модуль курса иврита не загружен.</div>';
+    }
+    return;
+  }
+
   if (sheetsLoadFailed) {
     area.innerHTML = '<div class="status-box">Не удалось загрузить данные. Проверьте интернет или воспользуйтесь ранее сохранённым офлайн-режимом.</div>';
     return;
@@ -3897,6 +4935,10 @@ async function init() {
   setupFilters(allArticles);
 
   try {
+    const r2CatalogPromise = fetch(NIGUN_CATALOG_URL)
+      .then(res => (res.ok ? res.json() : []))
+      .catch(() => []);
+
     const settled = await Promise.allSettled([
       fetchSheetText(ARTICLES_CSV_URL, "articles"),
       fetchSheetText(ISSUES_CSV_URL, "issues"),
@@ -3907,6 +4949,7 @@ async function init() {
     const [sArticles, sIssues, sPatrons, sNews, sNigunim] = settled;
     const anyLoaded = settled.some(r => r.status === "fulfilled");
     if (!anyLoaded) throw new Error("All Google Sheets CSV fetches failed");
+    const r2CatalogItems = await r2CatalogPromise;
 
  if (sArticles.status === "fulfilled") {
       const rows = parseCSV(sArticles.value);
@@ -3964,19 +5007,57 @@ async function init() {
         }));
     }
 
-    if (sNigunim.status === "fulfilled") {
-      const rows = parseCSV(sNigunim.value);
-      allNigunim = rows.slice(1)
-        .filter(r => r[0] && r[2])
-        .map((r, i) => ({
-          id: i + 1,
-          key: `nigun-${i + 1}`,
-          title: r[0] || "",
-          category: normalizeLabel(r[1]),
-          audio: r[2] || "",
-          articleLink: r[3] || ""
-        }));
-    }
+    const sheetNigunim = (sNigunim.status === "fulfilled")
+      ? parseCSV(sNigunim.value).slice(1)
+          .filter(r => r[0] && r[2])
+          .map((r, i) => {
+            const rawCat = normalizeLabel(r[1]);
+            const parsed = parseNigunCategory(rawCat);
+            return {
+              id: i + 1,
+              key: `nigun-${i + 1}`,
+              title: r[0] || "",
+              category: rawCat,
+              collection: parsed.collection,
+              subCategory: parsed.subCategory,
+              theme: inferSheetNigunTheme(r[0] || "", parsed.collection),
+              artist: /^нихоах$/i.test(parsed.collection) ? "Нихоах" : "",
+              durationSec: 0,
+              audio: r[2] || "",
+              articleLink: r[3] || "",
+              source: "sheet"
+            };
+          })
+      : [];
+
+    const catalogNigunim = Array.isArray(r2CatalogItems)
+      ? r2CatalogItems
+          .filter(entry => entry && entry.t && entry.p)
+          .map(entry => {
+            const colName = entry.c || "Обработанные нигуним";
+            let subName = entry.s || "";
+            if (colName === "Нихоах" && subName) {
+              const volMatch = subName.match(/^том\s+0*(\d+)$/i);
+              if (volMatch) subName = `Том ${volMatch[1]}`;
+            }
+            return {
+              r2Id: entry.id,
+              key: `nigun-${entry.id}`,
+              title: entry.t || "",
+              artist: entry.a || "",
+              collection: colName,
+              subCategory: subName,
+              theme: entry.m || "Общие нигуним",
+              category: subName ? `${colName} / ${subName}` : colName,
+              durationSec: Number(entry.d) || 0,
+              audio: `r2:${entry.p}`,
+              articleLink: "",
+              source: "r2"
+            };
+          })
+      : [];
+
+    allNigunim = [...sheetNigunim, ...catalogNigunim];
 
     let manualQuotes = [];
     if (QUOTES_CSV_URL) {
@@ -4102,6 +5183,7 @@ document.getElementById("searchInput").addEventListener("input", (e) => {
   if (e.target && e.target.value.trim() === "770" && typeof unlockSecret770 === "function") {
     unlockSecret770();
   }
+  nigunRenderLimit = 80;
   renderContent();
 });
 
@@ -4794,7 +5876,11 @@ function renderQuizzesSection(area) {
 
   const qText = document.createElement("div");
   qText.className = "quiz-question-text";
-  qText.textContent = currentQ.question;
+  if (typeof window.appendAtoBidiText === "function") {
+    window.appendAtoBidiText(qText, currentQ.question || "", true);
+  } else {
+    qText.textContent = currentQ.question;
+  }
 
   card.append(metaBar, progressTrack, qText);
 
@@ -4805,7 +5891,11 @@ function renderQuizzesSection(area) {
     summary.textContent = "Источник";
     const spoilerBody = document.createElement("div");
     spoilerBody.className = "quiz-source-spoiler-body";
-    spoilerBody.textContent = currentQ.source;
+    if (typeof window.appendAtoBidiText === "function") {
+      window.appendAtoBidiText(spoilerBody, currentQ.source || "", true);
+    } else {
+      spoilerBody.textContent = currentQ.source;
+    }
     spoiler.append(summary, spoilerBody);
     card.appendChild(spoiler);
   }
@@ -4860,14 +5950,22 @@ function renderQuizzesSection(area) {
 
     const fbText = document.createElement("div");
     fbText.className = "quiz-feedback-text";
-    fbText.textContent = currentQ.explanation;
+    if (typeof window.appendAtoBidiText === "function") {
+      window.appendAtoBidiText(fbText, currentQ.explanation || "", true);
+    } else {
+      fbText.textContent = currentQ.explanation;
+    }
 
     fb.append(fbStatus, fbText);
 
     if (currentQ.source) {
       const fbSource = document.createElement("div");
       fbSource.className = "quiz-source-line";
-      fbSource.textContent = `Источник: ${currentQ.source}`;
+      if (typeof window.appendAtoBidiText === "function") {
+        window.appendAtoBidiText(fbSource, `Источник: ${currentQ.source}`, true);
+      } else {
+        fbSource.textContent = `Источник: ${currentQ.source}`;
+      }
       fb.appendChild(fbSource);
     }
 
@@ -4925,6 +6023,11 @@ const ACHIEVEMENTS_LIST = [
   { id: "nigun_5", icon: "🎵", title: "Слушатель", hint: "Включить 5 разных нигунов" },
   { id: "bookmarks_3", icon: "⭐", title: "В коллекцию", hint: "Добавить 3 закладки" },
   { id: "secret_770", icon: "✨", title: "Нашёл 770!", lockedTitle: "???", hint: "Секретная ачивка", unlockedHint: "Лехаим! Ты нашёл секретную отметку АТО" },
+  { id: "hebrew_first_lesson", icon: "🌱", title: "Алеф-Бет", hint: "Пройти 1 урок в Курсе иврита" },
+  { id: "hebrew_words_25", icon: "🗂", title: "Словарный запас", hint: "Отметить «Знаю» у 25 слов иврита" },
+  { id: "hebrew_quiz_perfect", icon: "⚡", title: "Меткий перевод", hint: "Пройти мини-квиз слов без ошибок" },
+  { id: "hebrew_no_niqqud", icon: "📖", title: "Без огласовок", hint: "Включить чтение без огласовок (никуд)" },
+  { id: "hebrew_track_done", icon: "🎓", title: "Выпускник трека", hint: "Пройти все 5 уроков в одном из треков" },
 ];
 
 function getAchievementsState() {
@@ -4955,6 +6058,9 @@ function evaluateAchievements(notify = true) {
   const profileComplete = Boolean(profile && profile.display_name && profile.role_status && profile.consent_given);
   const bm = getBookmarksState();
   const totalBookmarks = bm.articles.length + bm.nigunim.length;
+  const hebMetrics = typeof window.getHebrewCourseMetrics === "function"
+    ? window.getHebrewCourseMetrics()
+    : null;
 
   const checks = {
     first_day: state.hasVisit || Boolean(authState.token && profile),
@@ -4967,6 +6073,11 @@ function evaluateAchievements(notify = true) {
     nigun_5: state.nigunsPlayed.length >= 5,
     bookmarks_3: totalBookmarks >= 3,
     secret_770: state.secretFound,
+    hebrew_first_lesson: Boolean(hebMetrics && hebMetrics.completedLessons >= 1),
+    hebrew_words_25: Boolean(hebMetrics && hebMetrics.knownWords >= 25),
+    hebrew_quiz_perfect: Boolean(hebMetrics && hebMetrics.perfectWordQuizzes >= 1),
+    hebrew_no_niqqud: Boolean(hebMetrics && hebMetrics.usedNoNiqqud),
+    hebrew_track_done: Boolean(hebMetrics && hebMetrics.anyTrackCompleted),
   };
 
   const newlyUnlocked = [];
@@ -5089,9 +6200,13 @@ function getUserSettings() {
   const saved = readJsonStorage(USER_SETTINGS_STORAGE_KEY, null);
   const fontSize = FONT_SCALE_OPTIONS.some(o => o.id === saved?.font_size) ? saved.font_size : "normal";
   const queryTheme = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("theme") : "";
+  const validSavedTheme = THEME_OPTIONS.some(o => o.id === saved?.theme) ? saved.theme : "light";
+  if (saved && typeof saved === "object" && saved.theme && !THEME_OPTIONS.some(o => o.id === saved.theme)) {
+    writeJsonStorage(USER_SETTINGS_STORAGE_KEY, { ...saved, theme: "light" });
+  }
   const theme = THEME_OPTIONS.some(o => o.id === queryTheme)
     ? queryTheme
-    : (THEME_OPTIONS.some(o => o.id === saved?.theme) ? saved.theme : "light");
+    : validSavedTheme;
   return {
     show_in_leaderboard: saved && typeof saved.show_in_leaderboard === "boolean" ? saved.show_in_leaderboard : true,
     show_streak_in_header: saved && typeof saved.show_streak_in_header === "boolean" ? saved.show_streak_in_header : true,
@@ -5789,7 +6904,7 @@ function renderSettingsTabView(bodyEl, p) {
     )
   );
 
-  // 3. Тема чтения (Светлая / Сепия / Тёмная)
+  // 3. Тема (Светлая / Тёмная)
   const themeCard = document.createElement("div");
   themeCard.className = "settings-block-card";
   const themeTitle = document.createElement("div");
@@ -5797,9 +6912,9 @@ function renderSettingsTabView(bodyEl, p) {
   themeTitle.textContent = "Тема";
   const themeDesc = document.createElement("div");
   themeDesc.className = "settings-row-desc";
-  themeDesc.textContent = "Выберите комфортное оформление: светлое, мягкую сепию или тёмную тему АТО";
+  themeDesc.textContent = "Выберите комфортное оформление: светлое или тёмную тему АТО";
   const themeGroup = document.createElement("div");
-  themeGroup.className = "settings-segmented";
+  themeGroup.className = "settings-segmented cols-2";
   themeGroup.setAttribute("role", "group");
   themeGroup.setAttribute("aria-label", "Тема");
 

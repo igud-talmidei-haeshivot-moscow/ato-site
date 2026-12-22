@@ -1,5 +1,5 @@
 # КОНТЕКСТ 2 • СТИЛИ CSS (АТО • תשפ״ז)
-_Автоматически собрано из ветки `main`: 2026-12-21 07:33 UTC_
+_Автоматически собрано из ветки `main`: 2026-12-22 07:17 UTC_
 
 ---
 
@@ -1526,6 +1526,7 @@ h1 {
   gap: 0.65rem;
   min-width: 180px;
   flex: 1 1 220px;
+  overflow: hidden;
 }
 
 .nigun-badge {
@@ -1539,6 +1540,10 @@ h1 {
   padding: 0.2rem 0.55rem;
   border-radius: 6px;
   white-space: nowrap;
+  max-width: 175px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 0;
 }
 
 .nigun-player-title {
@@ -1713,40 +1718,45 @@ body.player-open footer {
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
-  gap: 0.75rem;
-  margin-bottom: 1rem;
-  padding: 0.75rem 1.1rem;
+  gap: 0.5rem 0.75rem;
+  margin-bottom: 0.65rem;
+  padding: 0.52rem 0.9rem;
   background-color: var(--bg-surface);
   border: 1.5px solid var(--border-subtle);
-  border-radius: 12px;
+  border-radius: 11px;
 }
 
 .nigun-count-info {
-  font-family: 'Oswald', sans-serif;
-  font-size: 0.92rem;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  font-family: 'Inter', sans-serif;
+  font-size: 0.85rem;
+  font-weight: 600;
   color: var(--text-muted);
 }
 
 .nigun-list {
   display: flex;
   flex-direction: column;
-  gap: 0.55rem;
-  animation: fadeSlideUp 0.4s ease-out both;
+  gap: 0.45rem;
+  animation: fadeSlideUp 0.35s ease-out both;
 }
 
 .nigun-row {
+  position: relative;
   display: grid;
-  grid-template-columns: 38px 34px 1fr auto;
+  grid-template-columns: 36px 38px minmax(0, 1fr) auto;
   align-items: center;
-  gap: 0.75rem;
+  gap: 0.65rem;
   background-color: var(--bg-surface);
   border: 1.5px solid var(--border-subtle);
   border-radius: 11px;
-  padding: 0.65rem 1rem;
+  padding: 0.52rem 0.85rem;
   box-shadow: 0 3px 10px -4px rgba(7, 22, 43, 0.06);
   transition: border-color 0.2s ease, transform 0.2s ease, background-color 0.2s ease;
+}
+
+.nigun-row.menu-open,
+.nigun-row:has(.nigun-row-more-menu.open) {
+  z-index: 30;
 }
 
 .nigun-row:hover {
@@ -1760,13 +1770,13 @@ body.player-open footer {
 }
 
 .nigun-row-play {
-  width: 38px;
-  height: 38px;
+  width: 36px;
+  height: 36px;
   border-radius: 9px;
   border: 1.5px solid #B6D2F2;
   background-color: var(--bg-tint);
   color: var(--navy-deep);
-  font-size: 0.9rem;
+  font-size: 0.88rem;
   font-weight: 700;
   cursor: pointer;
   display: inline-flex;
@@ -1775,7 +1785,7 @@ body.player-open footer {
   transition: all 0.2s ease;
 }
 
-.nigun-row:hover .nigun-row-play,
+.nigun-row:not(.is-pending-r2):hover .nigun-row-play,
 .nigun-row.active-track .nigun-row-play {
   background-color: var(--blue-accent);
   border-color: var(--blue-accent);
@@ -1783,9 +1793,10 @@ body.player-open footer {
 }
 
 .nigun-row-num {
-  font-family: 'Oswald', sans-serif;
-  font-size: 0.92rem;
+  font-family: 'Inter', sans-serif;
+  font-size: 0.82rem;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
   color: var(--text-muted);
   text-align: center;
 }
@@ -1796,9 +1807,10 @@ body.player-open footer {
 }
 
 .nigun-row-title {
-  font-family: 'Oswald', sans-serif;
-  font-size: 1.08rem;
-  letter-spacing: 0.02em;
+  font-family: 'Inter', sans-serif;
+  font-size: 0.95rem;
+  font-weight: 600;
+  line-height: 1.3;
   color: var(--navy-deep);
   white-space: nowrap;
   overflow: hidden;
@@ -1810,22 +1822,11 @@ body.player-open footer {
 }
 
 .nigun-row-actions {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-}
-
-.nigun-row-tag {
-  font-family: 'Oswald', sans-serif;
-  font-size: 0.78rem;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  background-color: var(--bg-tint);
-  border: 1px solid #B6D2F2;
-  color: var(--navy-deep);
-  padding: 0.22rem 0.55rem;
-  border-radius: 6px;
-  white-space: nowrap;
+  gap: 0.38rem;
+  flex-shrink: 0;
 }
 
 .nigun-row-article {
@@ -1838,6 +1839,7 @@ body.player-open footer {
   text-transform: uppercase;
   letter-spacing: 0.04em;
   padding: 0.26rem 0.6rem;
+  white-space: nowrap;
   cursor: pointer;
   transition: background-color 0.2s ease;
 }
@@ -1894,16 +1896,11 @@ body.player-open footer {
   border-color: #2E9E63;
   color: #166534;
 }
-
-@media (max-width: 540px) {
-  .nigun-row-tag {
-    display: none;
-  }
-}
 /* Улучшенный нижний плеер */
 .nigun-title-wrap {
   display: flex;
   flex-direction: column;
+  flex: 1 1 120px;
   min-width: 0;
 }
 
@@ -1994,13 +1991,17 @@ body.player-open footer {
   color: #A8C0DC;
   min-width: 34px;
   text-align: center;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .nigun-progress {
   flex: 1;
   accent-color: var(--blue-bright);
+  background: transparent;
   cursor: pointer;
-  height: 5px;
+  height: 22px;
+  min-width: 60px;
 }
 
 .nigun-player-right {
@@ -2026,9 +2027,9 @@ body.player-open footer {
   }
 
   .nigun-row {
-    grid-template-columns: 36px 1fr auto;
-    gap: 0.55rem;
-    padding: 0.6rem 0.75rem;
+    grid-template-columns: 36px minmax(0, 1fr) auto;
+    gap: 0.5rem;
+    padding: 0.5rem 0.65rem;
   }
 
   .nigun-row-num {
@@ -2040,15 +2041,15 @@ body.player-open footer {
   }
 
   .nigun-player-bar {
-    padding: 0.6rem 0.85rem calc(0.6rem + env(safe-area-inset-bottom, 0px));
+    padding: 0.5rem 0.8rem calc(0.5rem + env(safe-area-inset-bottom, 0px));
   }
 
   .nigun-player-inner {
-    gap: 0.45rem 0.6rem;
+    gap: 0.35rem 0.5rem;
   }
 
   .nigun-player-info {
-    flex: 1 1 calc(100% - 96px);
+    flex: 1 1 calc(100% - 92px);
     min-width: 0;
   }
 
@@ -2062,42 +2063,134 @@ body.player-open footer {
   }
 
   body.player-open .scroll-top-btn {
-    bottom: calc(8.75rem + env(safe-area-inset-bottom, 0px));
-    right: 1rem;
+    bottom: calc(6.5rem + env(safe-area-inset-bottom, 0px));
+    right: 0.85rem;
   }
 
   body.player-open footer {
-    padding-bottom: calc(9.25rem + env(safe-area-inset-bottom, 0px));
+    padding-bottom: calc(7rem + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+@media (max-width: 640px) {
+  .nigun-player-bar {
+    padding: 0.45rem 0.7rem calc(0.45rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  .nigun-player-inner {
+    gap: 0.28rem 0.45rem;
+  }
+
+  .nigun-player-info {
+    flex: 1 1 calc(100% - 84px);
+    gap: 0.42rem;
+  }
+
+  .nigun-badge {
+    max-width: 108px;
+    font-size: 0.72rem;
+    padding: 0.14rem 0.42rem;
+  }
+
+  .nigun-player-title {
+    font-size: 0.92rem;
+    line-height: 1.2;
+  }
+
+  .nigun-article-link {
+    font-size: 0.72rem;
+    line-height: 1.15;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .nigun-player-right {
+    gap: 0.35rem;
+  }
+
+  .nigun-player-right .nigun-icon-btn,
+  .nigun-player-right .nigun-close-btn {
+    width: 30px;
+    height: 30px;
+    min-width: 30px;
+  }
+
+  .nigun-controls-center {
+    flex: 1 1 100%;
+    min-width: 0;
+    max-width: 100%;
+    flex-direction: row;
+    align-items: center;
+    gap: 0.35rem;
+  }
+
+  .nigun-transport {
+    gap: 0.18rem;
+    flex-shrink: 0;
+  }
+
+  .nigun-play-btn {
+    width: 30px;
+    height: 30px;
+    font-size: 0.82rem;
+  }
+
+  .nigun-controls-center .nigun-icon-btn {
+    height: 26px;
+    min-width: 24px;
+    padding: 0 0.25rem;
+    font-size: 0.78rem;
+  }
+
+  .nigun-timeline {
+    flex: 1 1 0;
+    min-width: 0;
+    gap: 0.28rem;
+  }
+
+  .nigun-time,
+  #nigunDurationTime {
+    flex: 0 0 auto;
+    white-space: nowrap;
+    font-size: 0.72rem;
+    min-width: 26px;
+  }
+
+  .nigun-progress {
+    width: 0;
+    min-width: 56px;
+    flex: 1 1 56px;
+    height: 28px;
+    margin: 0;
+  }
+
+  body.player-open .scroll-top-btn {
+    bottom: calc(6.1rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  body.player-open footer {
+    padding-bottom: calc(6.6rem + env(safe-area-inset-bottom, 0px));
   }
 }
 
 @media (max-width: 480px) {
   .nigun-row {
-    grid-template-columns: 36px 1fr;
-    row-gap: 0.5rem;
+    grid-template-columns: 36px minmax(0, 1fr) auto;
+    gap: 0.45rem;
+    padding: 0.48rem 0.6rem;
   }
 
   .nigun-row-title {
     white-space: normal;
-    line-height: 1.25;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    line-height: 1.28;
   }
 
   .nigun-row-actions {
-    grid-column: 2;
-    flex-wrap: wrap;
-    gap: 0.4rem;
-  }
-
-  .nigun-row-tag {
-    display: none;
-  }
-
-  .nigun-transport {
-    gap: 0.4rem;
-  }
-
-  body.player-open .scroll-top-btn {
-    bottom: calc(9.5rem + env(safe-area-inset-bottom, 0px));
+    gap: 0.3rem;
   }
 
   .card-primary-row .read-btn {
@@ -2943,48 +3036,72 @@ body.player-open footer {
   background: linear-gradient(90deg, #0D5EA6 0%, var(--blue-bright) 100%);
   color: #FFFFFF;
 }
-/* Двухуровневые фильтры раздела «Нигуним» (Сборник → Тома) */
+/* Сборники раздела «Нигуним» */
 .nigun-collections-bar {
-  margin-bottom: 0.85rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.36rem;
+  margin-bottom: 0.65rem;
 }
 
-.nigun-volumes-bar {
+.nigun-col-chip {
   background-color: var(--bg-surface);
-  border: 1.5px solid #C8DDF5;
-  border-left: 4px solid var(--blue-accent);
-  border-radius: 12px;
-  padding: 0.65rem 0.85rem;
-  margin-bottom: 1.25rem;
-  gap: 0.42rem;
-}
-
-.nigun-volumes-bar .sub-btn {
-  padding: 0.3rem 0.72rem;
+  border: 1.5px solid var(--border-subtle);
+  color: var(--navy-deep);
+  font-family: 'Inter', sans-serif;
   font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1.25;
+  padding: 0.3rem 0.64rem;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.16s ease, background-color 0.16s ease, color 0.16s ease;
 }
 
-.nigun-volumes-bar .sub-btn.active {
-  background-color: var(--navy-deep);
-  border-color: var(--navy-deep);
-  box-shadow: 0 4px 10px -2px rgba(7, 22, 43, 0.3);
+.nigun-col-chip:hover {
+  border-color: var(--blue-accent);
+  background-color: var(--bg-tint);
+  color: var(--blue-accent);
+}
+
+.nigun-col-chip.is-r2-pending {
+  color: var(--text-muted);
+  background-color: #F8FBFF;
+  border-style: dashed;
+  border-color: #C7DAEF;
+}
+
+.nigun-col-chip.is-r2-pending:hover {
+  border-style: solid;
+  border-color: var(--blue-accent);
+  color: var(--blue-accent);
+}
+
+.nigun-col-chip.active {
+  background-color: var(--blue-accent);
+  border-color: var(--blue-accent);
+  border-style: solid;
+  color: #FFFFFF;
+  box-shadow: 0 3px 10px -3px rgba(10, 116, 218, 0.35);
 }
 
 @media (max-width: 768px) {
-  .nigun-volumes-bar {
+  .nigun-collections-bar {
     flex-wrap: nowrap;
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
     scrollbar-width: none;
-    padding: 0.55rem 0.7rem;
+    padding-bottom: 0.15rem;
   }
 
-  .nigun-volumes-bar::-webkit-scrollbar {
+  .nigun-collections-bar::-webkit-scrollbar {
     display: none;
   }
 
-  .nigun-volumes-bar .sub-btn {
+  .nigun-col-chip {
     flex: 0 0 auto;
-    white-space: nowrap;
+    padding: 0.34rem 0.72rem;
   }
 }
 /* ================= ВИКТОРИНА НЕДЕЛЬНОЙ ГЛАВЫ ================= */
@@ -4343,6 +4460,10 @@ body.player-open .ato-toast {
   gap: 0.4rem;
 }
 
+.settings-segmented.cols-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
 .settings-seg-btn {
   padding: 0.48rem 0.5rem;
   border: 1.5px solid var(--border-subtle);
@@ -4513,73 +4634,7 @@ body.player-open .ato-toast {
   }
 }
 
-/* ================= ТЕМЫ ЧТЕНИЯ: СЕПИЯ И ТЁМНАЯ (БЕЗ ЗОЛОТА) ================= */
-[data-theme="sepia"] {
-  --bg-page: #F4ECE0;
-  --bg-surface: #FBF7EE;
-  --bg-tint: #EDE2CE;
-  --navy-deep: #2F2419;
-  --navy-mid: #473625;
-  --blue-accent: #1B5E9E;
-  --blue-bright: #2B74B9;
-  --border-subtle: #DDD0B8;
-  --text-main: #2F2419;
-  --text-muted: #6A5744;
-}
-
-[data-theme="sepia"] body {
-  background-color: var(--bg-page);
-  background-image: none;
-  color: var(--text-main);
-}
-
-[data-theme="sepia"] header {
-  background: linear-gradient(135deg, #FBF7EE 0%, #F1E6D2 100%);
-}
-
-[data-theme="sepia"] .daily-quote-box,
-[data-theme="sepia"] .parsha-quiz-card,
-[data-theme="sepia"] .resume-nigun-banner,
-[data-theme="sepia"] .anon-question-bar,
-[data-theme="sepia"] .about-hero,
-[data-theme="sepia"] .patrons-box,
-[data-theme="sepia"] .donate-box {
-  background: #FBF7EE;
-  border-color: var(--border-subtle);
-}
-
-[data-theme="sepia"] .calendar-strip-chip,
-[data-theme="sepia"] .quiz-option-btn,
-[data-theme="sepia"] .nigun-row,
-[data-theme="sepia"] .nigun-list-toolbar,
-[data-theme="sepia"] .settings-toggle-row,
-[data-theme="sepia"] .settings-block-card,
-[data-theme="sepia"] .auth-profile-summary {
-  background-color: #FAF4E8;
-  border-color: var(--border-subtle);
-}
-
-[data-theme="sepia"] .tg-btn.secondary,
-[data-theme="sepia"] .auth-login-chip,
-[data-theme="sepia"] .auth-user-chip,
-[data-theme="sepia"] .quote-btn,
-[data-theme="sepia"] .card-share-btn,
-[data-theme="sepia"] .bookmark-btn,
-[data-theme="sepia"] .auth-input {
-  background-color: #FBF7EE;
-  border-color: var(--border-subtle);
-  color: var(--text-main);
-}
-
-[data-theme="sepia"] .auth-stat-tile,
-[data-theme="sepia"] .auth-tabs-bar,
-[data-theme="sepia"] .tg-widget-wrap,
-[data-theme="sepia"] .quiz-feedback,
-[data-theme="sepia"] .quiz-source-spoiler {
-  background-color: #F3EAD9;
-  border-color: var(--border-subtle);
-}
-
+/* ================= ТЁМНАЯ ТЕМА (БЕЗ ЗОЛОТА) ================= */
 [data-theme="dark"] {
   --bg-page: #09182B;
   --bg-surface: #0D213A;
@@ -4673,6 +4728,10 @@ body.player-open .ato-toast {
   color: #E8F1FC;
 }
 
+[data-theme="dark"] .nigun-player-bar {
+  border-top: 2px solid var(--blue-accent);
+}
+
 [data-theme="dark"] .card.issue-card .card-top,
 [data-theme="dark"] .card.news-afisha .card-top,
 [data-theme="dark"] .card.news-release .card-top {
@@ -4709,7 +4768,8 @@ body.player-open .ato-toast {
   color: #E8F1FC;
 }
 
-[data-theme="dark"] .quiz-option-btn:hover:not(:disabled) {
+[data-theme="dark"] .quiz-option-btn:hover:not(:disabled),
+[data-theme="dark"] .patron-row:hover {
   background-color: #16365E;
   border-color: #38BDF8;
 }
@@ -4748,9 +4808,9 @@ body.player-open .ato-toast {
 }
 
 [data-theme="dark"] .calendar-chip-tag,
-[data-theme="dark"] .nigun-row-tag,
 [data-theme="dark"] .achievements-counter,
-[data-theme="dark"] .quiz-option-letter {
+[data-theme="dark"] .quiz-option-letter,
+[data-theme="dark"] .patron-tier {
   background-color: #173861;
   border-color: #29558A;
   color: #7DD3FC;
@@ -5413,33 +5473,7 @@ body.player-open .ato-toast {
   color: var(--text-muted);
 }
 
-/* Темы Сепия и Тёмная для новых блоков (в Тёмной строго без золота/жёлтого) */
-[data-theme="sepia"] .card:not(.issue-card):not(.news-release):not(.news-spoiler):not(.news-site-update) .card-top,
-[data-theme="sepia"] .section-segmented-switch {
-  background-color: #EFE4D1;
-  border-color: var(--border-subtle);
-}
-
-[data-theme="sepia"] .card-icon-btn,
-[data-theme="sepia"] .nigun-icon-action,
-[data-theme="sepia"] .compact-icon-btn,
-[data-theme="sepia"] .dock-pill-btn,
-[data-theme="sepia"] .more-menu-popover,
-[data-theme="sepia"] .playlist-active-card,
-[data-theme="sepia"] .playlist-pick-row,
-[data-theme="sepia"] .leaderboard-card,
-[data-theme="sepia"] .leaderboard-row {
-  background-color: #FBF7EE;
-  border-color: var(--border-subtle);
-  color: var(--text-main);
-}
-
-[data-theme="sepia"] .leaderboard-row.top-3,
-[data-theme="sepia"] .seg-switch-btn.active {
-  background-color: #F3EAD9;
-  border-color: #BFA882;
-}
-
+/* Тёмная тема для новых блоков (строго без золота/жёлтого) */
 [data-theme="dark"] .card:not(.issue-card):not(.news-release):not(.news-spoiler):not(.news-site-update) .card-top {
   background-color: #081526;
   color: #E8F1FC;
@@ -5546,14 +5580,6 @@ body.player-open .ato-toast {
     right: 0;
     left: auto;
     min-width: 236px;
-  }
-  .nigun-row {
-    grid-template-columns: 34px 1fr auto;
-    gap: 0.45rem;
-    padding: 0.55rem 0.65rem;
-  }
-  .nigun-row-actions {
-    gap: 0.3rem;
   }
   .leaderboard-card {
     padding: 1rem 0.95rem;
@@ -5706,16 +5732,6 @@ body.player-open .ato-toast {
   margin-right: 0.15rem;
 }
 
-[data-theme="sepia"] .pdf-mini-player {
-  background-color: #EFE4D1;
-  border-bottom-color: var(--border-subtle);
-  color: var(--text-main);
-}
-
-[data-theme="sepia"] .pdf-mini-title {
-  color: var(--text-main);
-}
-
 [data-theme="dark"] .pdf-mini-player {
   background-color: #0D213A;
   border-bottom-color: #1E3E66;
@@ -5793,7 +5809,7 @@ body.player-open .ato-toast {
 
 .more-theme-segmented {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   gap: 0.25rem;
   background-color: var(--bg-tint);
   border: 1px solid var(--border-subtle);
@@ -5822,16 +5838,6 @@ body.player-open .ato-toast {
   background-color: var(--bg-surface);
   color: var(--navy-deep);
   box-shadow: 0 2px 6px rgba(7, 22, 43, 0.1);
-}
-
-[data-theme="sepia"] .more-theme-segmented {
-  background-color: #EFE4D1;
-  border-color: var(--border-subtle);
-}
-
-[data-theme="sepia"] .more-theme-btn.active {
-  background-color: #FAF4E8;
-  color: var(--text-main);
 }
 
 [data-theme="dark"] .more-menu-divider {
@@ -5870,6 +5876,2446 @@ body.player-open .ato-toast {
   .pdf-mini-progress-wrap {
     flex: 1 1 100%;
     max-width: none;
+  }
+}
+
+/* ================= КУРС ИВРИТА (BETA) ================= */
+.ato-beta-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.12rem 0.45rem;
+  border-radius: 999px;
+  font-family: 'Oswald', sans-serif;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  background-color: #E0F2FE;
+  color: #0369A1;
+  border: 1px solid #BAE6FD;
+  line-height: 1.2;
+}
+
+.ato-beta-pill.large {
+  font-size: 0.76rem;
+  padding: 0.2rem 0.58rem;
+}
+
+.more-menu-item-beta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.dock-pill-beta {
+  gap: 0.4rem;
+}
+
+.hebrew-rtl,
+.hebrew-inline-rtl {
+  font-family: 'Noto Sans Hebrew', 'Rubik', 'Arial', 'Segoe UI', sans-serif;
+  direction: rtl;
+  unicode-bidi: isolate;
+  font-feature-settings: "kern" 1, "mark" 1, "mkmk" 1;
+}
+
+.hebrew-inline-rtl {
+  display: inline;
+  font-size: 1.12em;
+  line-height: 1.6;
+  padding: 0 0.14rem;
+}
+
+.hebrew-course-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 1.15rem;
+  animation: fadeSlideUp 0.35s ease-out both;
+}
+
+.hebrew-hero-card,
+.hebrew-lesson-header-card,
+.hebrew-subcard,
+.hebrew-flashcards-shell,
+.hebrew-exercise-card,
+.hebrew-grammar-card {
+  background-color: var(--bg-surface);
+  border: 1.5px solid var(--border-subtle);
+  border-radius: 14px;
+  box-shadow: var(--shadow-card);
+  padding: 1.2rem 1.35rem;
+}
+
+.hebrew-hero-card {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.hebrew-hero-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.85rem;
+}
+
+.hebrew-title-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.hebrew-main-title {
+  font-family: 'Oswald', sans-serif;
+  font-size: 1.55rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--navy-deep);
+  margin: 0;
+}
+
+.hebrew-main-sub {
+  margin: 0.25rem 0 0;
+  font-size: 0.9rem;
+  color: var(--text-muted);
+}
+
+.hebrew-tracks-switch {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+.hebrew-track-btn {
+  text-align: left;
+  background-color: var(--bg-tint);
+  border: 1.5px solid var(--border-subtle);
+  border-radius: 12px;
+  padding: 0.85rem 1rem;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  transition: border-color 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.hebrew-track-btn:hover {
+  border-color: var(--blue-accent);
+}
+
+.hebrew-track-btn.active {
+  background: linear-gradient(135deg, #EFF6FF 0%, #E0F2FE 100%);
+  border-color: var(--blue-accent);
+  box-shadow: 0 8px 20px -8px rgba(10, 116, 218, 0.28);
+}
+
+.hebrew-track-btn-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.hebrew-track-btn-title {
+  font-family: 'Oswald', sans-serif;
+  font-size: 1.12rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--navy-deep);
+}
+
+.hebrew-track-btn-progress {
+  font-family: 'Oswald', sans-serif;
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 0.14rem 0.5rem;
+  border-radius: 999px;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  color: var(--blue-accent);
+  white-space: nowrap;
+}
+
+.hebrew-track-btn-sub {
+  font-size: 0.82rem;
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+
+.hebrew-progress-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.42rem;
+}
+
+.hebrew-progress-info {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--navy-deep);
+}
+
+.hebrew-lessons-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.hebrew-lesson-pill {
+  background-color: var(--bg-surface);
+  border: 1.5px solid var(--border-subtle);
+  border-radius: 10px;
+  padding: 0.48rem 0.88rem;
+  font-family: 'Oswald', sans-serif;
+  font-size: 0.86rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--navy-deep);
+  cursor: pointer;
+  transition: all 0.18s ease;
+}
+
+.hebrew-lesson-pill:hover {
+  border-color: var(--blue-accent);
+  color: var(--blue-accent);
+}
+
+.hebrew-lesson-pill.done {
+  border-color: #86EFAC;
+  background-color: #F0FDF4;
+  color: #166534;
+}
+
+.hebrew-lesson-pill.active {
+  background: linear-gradient(135deg, var(--navy-deep) 0%, var(--navy-mid) 100%);
+  border-color: var(--navy-deep);
+  color: #FFFFFF;
+}
+
+.hebrew-lesson-header-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.95rem;
+}
+
+.hebrew-lh-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.85rem;
+}
+
+.hebrew-lh-meta {
+  flex: 1 1 280px;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.hebrew-lesson-kicker {
+  font-family: 'Oswald', sans-serif;
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--blue-accent);
+}
+
+.hebrew-lesson-title {
+  font-family: 'Oswald', sans-serif;
+  font-size: 1.38rem;
+  color: var(--navy-deep);
+  margin: 0;
+  line-height: 1.25;
+}
+
+.hebrew-lesson-goal {
+  font-size: 0.93rem;
+  color: var(--text-muted);
+  margin: 0;
+  line-height: 1.5;
+}
+
+.hebrew-complete-btn {
+  background-color: var(--bg-tint);
+  border: 1.5px solid var(--blue-accent);
+  color: var(--blue-accent);
+  border-radius: 10px;
+  padding: 0.56rem 1rem;
+  font-family: 'Oswald', sans-serif;
+  font-size: 0.88rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.2s ease;
+}
+
+.hebrew-complete-btn:hover {
+  background-color: var(--blue-accent);
+  color: #FFFFFF;
+}
+
+.hebrew-complete-btn.completed {
+  background-color: #16A34A;
+  border-color: #16A34A;
+  color: #FFFFFF;
+}
+
+.hebrew-lesson-sections,
+.hebrew-exercises-wrap,
+.hebrew-cheat-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 1.05rem;
+}
+
+.hebrew-subcard {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.hebrew-subcard-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.hebrew-subcard-title,
+.hebrew-block-heading {
+  font-family: 'Oswald', sans-serif;
+  font-size: 1.18rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--navy-deep);
+  margin: 0;
+}
+
+.hebrew-soft-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.18rem 0.58rem;
+  border-radius: 999px;
+  background-color: var(--bg-tint);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+  font-family: 'Oswald', sans-serif;
+  font-size: 0.76rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.hebrew-rule-item {
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 0.85rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.hebrew-rule-item:first-of-type {
+  border-top: none;
+  padding-top: 0;
+}
+
+.hebrew-rule-title {
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--navy-deep);
+  margin: 0;
+}
+
+.hebrew-rule-exp {
+  margin: 0;
+  font-size: 0.94rem;
+  line-height: 1.65;
+  color: var(--text-main);
+}
+
+.hebrew-examples-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+  gap: 0.65rem;
+  margin-top: 0.25rem;
+}
+
+.hebrew-mini-example {
+  background-color: var(--bg-tint);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  padding: 0.65rem 0.78rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.22rem;
+}
+
+.hebrew-mini-heb {
+  font-size: 1.32rem;
+  font-weight: 600;
+  line-height: 1.75;
+  color: var(--navy-deep);
+}
+
+.hebrew-mini-tr {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--blue-accent);
+}
+
+.hebrew-mini-ru {
+  font-size: 0.84rem;
+  color: var(--text-muted);
+}
+
+.hebrew-dialogue-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.hebrew-dialogue-row {
+  background-color: var(--bg-tint);
+  border: 1px solid var(--border-subtle);
+  border-left: 3px solid var(--blue-accent);
+  border-radius: 10px;
+  padding: 0.72rem 0.9rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.24rem;
+}
+
+.hebrew-dialogue-speaker {
+  font-family: 'Oswald', sans-serif;
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--blue-accent);
+}
+
+.hebrew-dialogue-heb {
+  font-size: 1.34rem;
+  font-weight: 600;
+  line-height: 1.8;
+  color: var(--navy-deep);
+}
+
+.hebrew-dialogue-tr {
+  font-size: 0.84rem;
+  font-style: italic;
+  color: var(--text-muted);
+}
+
+.hebrew-dialogue-ru {
+  font-size: 0.92rem;
+  color: var(--text-main);
+}
+
+.hebrew-reading-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+}
+
+.hebrew-reading-heb {
+  background-color: var(--bg-tint);
+  border: 1.5px solid var(--border-subtle);
+  border-radius: 12px;
+  padding: 1.05rem 1.15rem;
+  font-size: 1.48rem;
+  font-weight: 500;
+  line-height: 2;
+  color: var(--navy-deep);
+}
+
+.hebrew-reading-ru {
+  font-size: 0.96rem;
+  line-height: 1.65;
+  color: var(--text-muted);
+  padding: 0 0.2rem;
+}
+
+.hebrew-vocab-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.hebrew-vocab-row {
+  display: grid;
+  grid-template-columns: 36px minmax(110px, 1.15fr) minmax(110px, 1fr) minmax(140px, 1.6fr) auto;
+  align-items: center;
+  gap: 0.55rem 0.75rem;
+  padding: 0.55rem 0.75rem;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-tint);
+}
+
+.hebrew-vocab-num {
+  font-family: 'Oswald', sans-serif;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.hebrew-vocab-heb {
+  font-size: 1.38rem;
+  font-weight: 600;
+  line-height: 1.7;
+  color: var(--navy-deep);
+}
+
+.hebrew-vocab-tr {
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--blue-accent);
+}
+
+.hebrew-vocab-ru {
+  font-size: 0.9rem;
+  color: var(--text-main);
+}
+
+.hebrew-vocab-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.hebrew-mini-mark {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+  color: var(--text-muted);
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+
+.hebrew-mini-mark.know.active {
+  background-color: #16A34A;
+  border-color: #16A34A;
+  color: #FFFFFF;
+}
+
+.hebrew-mini-mark.repeat.active {
+  background-color: #0284C7;
+  border-color: #0284C7;
+  color: #FFFFFF;
+}
+
+/* Тренажёр карточек слов */
+.hebrew-flashcards-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.hebrew-cards-topbar,
+.hebrew-flashcard-meta,
+.hebrew-flashcard-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+
+.hebrew-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.hebrew-track-vocab-pill {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--navy-deep);
+  background-color: var(--bg-tint);
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  padding: 0.3rem 0.78rem;
+}
+
+.hebrew-flip-card {
+  width: 100%;
+  min-height: 230px;
+  background: linear-gradient(145deg, var(--bg-surface) 0%, var(--bg-tint) 100%);
+  border: 2px solid var(--border-subtle);
+  border-radius: 16px;
+  padding: 1.2rem 1.4rem;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  text-align: center;
+  transition: border-color 0.2s ease, transform 0.18s ease, box-shadow 0.2s ease;
+}
+
+.hebrew-flip-card:hover {
+  border-color: var(--blue-accent);
+  box-shadow: var(--shadow-hover);
+}
+
+.hebrew-flip-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  width: 100%;
+}
+
+.hebrew-word-state {
+  font-family: 'Oswald', sans-serif;
+  font-size: 0.76rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 0.18rem 0.55rem;
+  border-radius: 999px;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+}
+
+.hebrew-word-state.know {
+  background-color: #DCFCE7;
+  border-color: #86EFAC;
+  color: #166534;
+}
+
+.hebrew-word-state.repeat {
+  background-color: #E0F2FE;
+  border-color: #7DD3FC;
+  color: #0369A1;
+}
+
+.hebrew-flip-hint {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.hebrew-flip-main {
+  margin: auto 0;
+  padding: 1rem 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.hebrew-flip-word {
+  font-size: clamp(2.1rem, 5vw, 3rem);
+  font-weight: 700;
+  line-height: 1.55;
+  color: var(--navy-deep);
+}
+
+.hebrew-flip-back {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.32rem;
+  padding-top: 0.65rem;
+  border-top: 1px dashed var(--border-subtle);
+  width: 100%;
+  max-width: 440px;
+}
+
+.hebrew-flip-tr {
+  font-size: 1.05rem;
+  font-weight: 600;
+  color: var(--blue-accent);
+}
+
+.hebrew-flip-ru {
+  font-size: 1.18rem;
+  font-weight: 600;
+  color: var(--navy-deep);
+}
+
+.hebrew-rate-group,
+.hebrew-nav-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.hebrew-rate-btn {
+  padding: 0.56rem 1.05rem;
+  border-radius: 10px;
+  border: 1.5px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+  font-family: 'Oswald', sans-serif;
+  font-size: 0.9rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  transition: all 0.18s ease;
+}
+
+.hebrew-rate-btn.know {
+  border-color: #22C55E;
+  color: #15803D;
+}
+
+.hebrew-rate-btn.know.active,
+.hebrew-rate-btn.know:hover {
+  background-color: #16A34A;
+  border-color: #16A34A;
+  color: #FFFFFF;
+}
+
+.hebrew-rate-btn.repeat {
+  border-color: var(--blue-accent);
+  color: var(--blue-accent);
+}
+
+.hebrew-rate-btn.repeat.active,
+.hebrew-rate-btn.repeat:hover {
+  background-color: var(--blue-accent);
+  border-color: var(--blue-accent);
+  color: #FFFFFF;
+}
+
+/* Упражнения */
+.hebrew-exercise-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+}
+
+.hebrew-exercise-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.hebrew-type-pill {
+  font-family: 'Oswald', sans-serif;
+  font-size: 0.74rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 0.16rem 0.55rem;
+  border-radius: 6px;
+}
+
+.hebrew-type-pill.auto {
+  background-color: #E0F2FE;
+  color: #0369A1;
+}
+
+.hebrew-type-pill.manual {
+  background-color: #F1F5F9;
+  color: #334155;
+}
+
+.hebrew-exercise-prompt {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.65;
+  color: var(--navy-deep);
+}
+
+.hebrew-exercise-prompt-lead {
+  color: inherit;
+}
+
+.hebrew-exercise-heb-box {
+  padding: 0.85rem 1.05rem;
+  border-radius: 10px;
+  background-color: var(--bg-tint);
+  border: 1.5px solid var(--border-subtle);
+  font-size: 1.32rem;
+  font-weight: 600;
+  line-height: 1.8;
+  text-align: right;
+  color: var(--navy-deep);
+  overflow-wrap: anywhere;
+}
+
+.hebrew-blank-slot {
+  display: inline-block;
+  min-width: 3.4em;
+  border-bottom: 2.5px dashed #0284C7;
+  background-color: rgba(2, 132, 199, 0.09);
+  border-radius: 5px 5px 2px 2px;
+  margin: 0 0.28em;
+  padding: 0 0.35em;
+  line-height: 1.3;
+  vertical-align: baseline;
+  user-select: none;
+}
+
+.hebrew-prompt-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.42rem;
+  padding: 0.7rem 0.9rem;
+  border-radius: 10px;
+  background-color: var(--bg-tint);
+  border: 1px solid var(--border-subtle);
+  font-weight: 500;
+}
+
+.hebrew-prompt-list-item {
+  line-height: 1.65;
+}
+
+.hebrew-option-text {
+  font-size: 1.24rem;
+  font-weight: 600;
+  line-height: 1.6;
+}
+
+.hebrew-option-mixed {
+  font-size: 1.05rem;
+  font-weight: 600;
+  line-height: 1.6;
+}
+
+.hebrew-written-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.hebrew-written-input {
+  width: 100%;
+  font-family: 'Noto Sans Hebrew', 'Rubik', 'Arial', sans-serif;
+  font-size: 1.24rem;
+  line-height: 1.75;
+  padding: 0.72rem 0.9rem;
+  border-radius: 10px;
+  border: 1.5px solid var(--border-subtle);
+  background-color: var(--bg-tint);
+  color: var(--navy-deep);
+  resize: vertical;
+}
+
+.hebrew-written-input:focus {
+  outline: none;
+  border-color: var(--blue-accent);
+  box-shadow: 0 0 0 3px rgba(10, 116, 218, 0.15);
+}
+
+.hebrew-written-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.hebrew-reveal-box {
+  border-radius: 10px;
+  padding: 0.78rem 0.95rem;
+  font-size: 0.93rem;
+  line-height: 1.7;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-tint);
+  color: var(--text-main);
+}
+
+.hebrew-reveal-box.answer {
+  border-left: 3.5px solid var(--blue-accent);
+}
+
+.hebrew-reveal-title {
+  font-family: 'Oswald', sans-serif;
+  font-size: 0.82rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--blue-accent);
+  margin-bottom: 0.35rem;
+}
+
+.hebrew-source-ref {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+
+/* Грамматика / Шпаргалка */
+.hebrew-cheat-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.hebrew-muted-note,
+.hebrew-meta-line {
+  font-size: 0.86rem;
+  color: var(--text-muted);
+  margin: 0.2rem 0 0;
+}
+
+.hebrew-cheat-subbar {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.hebrew-grammar-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 1rem;
+}
+
+.hebrew-grammar-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.78rem;
+}
+
+.hebrew-grammar-card-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.hebrew-prep-head-main {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+}
+
+.hebrew-prep-word,
+.hebrew-binyan-heb {
+  font-size: 1.45rem;
+  font-weight: 700;
+  line-height: 1.65;
+  color: var(--navy-deep);
+}
+
+.hebrew-transcription-tag {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--blue-accent);
+}
+
+.hebrew-binyan-ru,
+.hebrew-grammar-meaning {
+  font-size: 0.94rem;
+  font-weight: 600;
+  color: var(--text-main);
+}
+
+.hebrew-tenses-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.42rem;
+}
+
+.hebrew-tense-row {
+  display: grid;
+  grid-template-columns: 115px 1fr;
+  align-items: baseline;
+  gap: 0.65rem;
+  padding: 0.42rem 0.65rem;
+  border-radius: 8px;
+  background-color: var(--bg-tint);
+}
+
+.hebrew-tense-label {
+  font-family: 'Oswald', sans-serif;
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.hebrew-tense-value,
+.hebrew-verbs-text {
+  font-size: 1.15rem;
+  line-height: 1.7;
+  color: var(--navy-deep);
+}
+
+.hebrew-declension-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+  gap: 0.45rem;
+}
+
+.hebrew-declension-cell {
+  background-color: var(--bg-tint);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  padding: 0.4rem 0.55rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.25rem 0.4rem;
+  min-width: 0;
+}
+
+.hebrew-decl-pronoun {
+  font-size: 0.98rem;
+  color: var(--text-muted);
+}
+
+.hebrew-decl-form {
+  font-size: 1.2rem;
+  font-weight: 700;
+  color: var(--navy-deep);
+  min-width: 0;
+}
+
+.hebrew-decl-form.hebrew-decl-form-mixed {
+  direction: ltr;
+  unicode-bidi: isolate;
+  font-size: 0.86rem;
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+
+.hebrew-example-box {
+  border-left: 3px solid var(--blue-accent);
+  background-color: var(--bg-tint);
+  border-radius: 8px;
+  padding: 0.58rem 0.85rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.hebrew-example-heb {
+  font-size: 1.22rem;
+  font-weight: 600;
+  line-height: 1.75;
+  color: var(--navy-deep);
+}
+
+.hebrew-example-tr {
+  font-size: 0.82rem;
+  font-style: italic;
+  color: var(--blue-accent);
+}
+
+.hebrew-example-ru {
+  font-size: 0.88rem;
+  color: var(--text-main);
+}
+
+.hebrew-other-verbs {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding-top: 0.35rem;
+  border-top: 1px dashed var(--border-subtle);
+}
+
+/* Тёмная тема для курса иврита (без золота/жёлтого) */
+[data-theme="dark"] .ato-beta-pill {
+  background-color: rgba(56, 189, 248, 0.16);
+  border-color: #38BDF8;
+  color: #BAE6FD;
+}
+
+[data-theme="dark"] .hebrew-hero-card,
+[data-theme="dark"] .hebrew-lesson-header-card,
+[data-theme="dark"] .hebrew-subcard,
+[data-theme="dark"] .hebrew-flashcards-shell,
+[data-theme="dark"] .hebrew-exercise-card,
+[data-theme="dark"] .hebrew-grammar-card {
+  background-color: #0D213A;
+  border-color: #1E3E66;
+  color: #E8F1FC;
+}
+
+[data-theme="dark"] .hebrew-track-btn {
+  background-color: #102847;
+  border-color: #1E3E66;
+}
+
+[data-theme="dark"] .hebrew-track-btn.active {
+  background: linear-gradient(135deg, #133157 0%, #194275 100%);
+  border-color: #38BDF8;
+}
+
+[data-theme="dark"] .hebrew-track-btn-progress,
+[data-theme="dark"] .hebrew-soft-pill,
+[data-theme="dark"] .hebrew-word-state {
+  background-color: #132D4E;
+  border-color: #29558A;
+  color: #93C5FD;
+}
+
+[data-theme="dark"] .hebrew-word-state.know {
+  background-color: rgba(22, 163, 74, 0.22);
+  border-color: #22C55E;
+  color: #86EFAC;
+}
+
+[data-theme="dark"] .hebrew-word-state.repeat,
+[data-theme="dark"] .hebrew-type-pill.auto {
+  background-color: rgba(56, 189, 248, 0.18);
+  border-color: #38BDF8;
+  color: #BAE6FD;
+}
+
+[data-theme="dark"] .hebrew-type-pill.manual {
+  background-color: #132D4E;
+  color: #CBD5E1;
+}
+
+[data-theme="dark"] .hebrew-lesson-pill {
+  background-color: #102847;
+  border-color: #254C7C;
+  color: #E8F1FC;
+}
+
+[data-theme="dark"] .hebrew-lesson-pill.done {
+  background-color: rgba(22, 163, 74, 0.18);
+  border-color: #22C55E;
+  color: #86EFAC;
+}
+
+[data-theme="dark"] .hebrew-lesson-pill.active,
+[data-theme="dark"] .hebrew-lesson-pill.done.active {
+  background: linear-gradient(135deg, #0284C7 0%, #1D4ED8 100%);
+  border-color: #38BDF8;
+  color: #FFFFFF;
+}
+
+[data-theme="dark"] .hebrew-flip-card {
+  background: linear-gradient(145deg, #0D213A 0%, #132F54 100%);
+  border-color: #254C7C;
+}
+
+[data-theme="dark"] .hebrew-flip-card:hover {
+  border-color: #38BDF8;
+}
+
+[data-theme="dark"] .hebrew-written-input,
+[data-theme="dark"] .hebrew-vocab-row,
+[data-theme="dark"] .hebrew-mini-example,
+[data-theme="dark"] .hebrew-dialogue-row,
+[data-theme="dark"] .hebrew-reading-heb,
+[data-theme="dark"] .hebrew-tense-row,
+[data-theme="dark"] .hebrew-declension-cell,
+[data-theme="dark"] .hebrew-example-box,
+[data-theme="dark"] .hebrew-reveal-box,
+[data-theme="dark"] .hebrew-exercise-heb-box,
+[data-theme="dark"] .hebrew-prompt-list,
+[data-theme="dark"] .hebrew-track-vocab-pill {
+  background-color: #102847;
+  border-color: #1E3E66;
+  color: #E8F1FC;
+}
+
+[data-theme="dark"] .hebrew-blank-slot {
+  border-bottom-color: #38BDF8;
+  background-color: rgba(56, 189, 248, 0.14);
+}
+
+[data-theme="dark"] .hebrew-mini-mark {
+  background-color: #0D213A;
+  border-color: #254C7C;
+  color: #9CB4D1;
+}
+
+[data-theme="dark"] .hebrew-mini-mark.know.active {
+  background-color: #16A34A;
+  border-color: #22C55E;
+  color: #FFFFFF;
+}
+
+[data-theme="dark"] .hebrew-mini-mark.repeat.active {
+  background-color: #0284C7;
+  border-color: #38BDF8;
+  color: #FFFFFF;
+}
+
+[data-theme="dark"] .hebrew-rate-btn {
+  background-color: #102847;
+}
+
+[data-theme="dark"] .hebrew-rate-btn.know {
+  border-color: #22C55E;
+  color: #86EFAC;
+}
+
+[data-theme="dark"] .hebrew-rate-btn.know.active,
+[data-theme="dark"] .hebrew-rate-btn.know:hover {
+  background-color: #16A34A;
+  border-color: #22C55E;
+  color: #FFFFFF;
+}
+
+[data-theme="dark"] .hebrew-rate-btn.repeat {
+  border-color: #38BDF8;
+  color: #7DD3FC;
+}
+
+[data-theme="dark"] .hebrew-rate-btn.repeat.active,
+[data-theme="dark"] .hebrew-rate-btn.repeat:hover {
+  background-color: #0284C7;
+  border-color: #38BDF8;
+  color: #FFFFFF;
+}
+
+[data-theme="dark"] .hebrew-complete-btn {
+  background-color: #102847;
+  border-color: #38BDF8;
+  color: #BAE6FD;
+}
+
+[data-theme="dark"] .hebrew-complete-btn.completed {
+  background-color: #16A34A;
+  border-color: #22C55E;
+  color: #FFFFFF;
+}
+
+@media (max-width: 720px) {
+  .hebrew-tracks-switch {
+    grid-template-columns: 1fr;
+  }
+  .hebrew-vocab-row {
+    grid-template-columns: 28px 1fr auto;
+    gap: 0.35rem 0.6rem;
+  }
+  .hebrew-vocab-heb {
+    grid-column: 2;
+    font-size: 1.35rem;
+  }
+  .hebrew-vocab-actions {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .hebrew-vocab-tr,
+  .hebrew-vocab-ru {
+    grid-column: 2 / -1;
+  }
+  .hebrew-tense-row {
+    grid-template-columns: 1fr;
+    gap: 0.2rem;
+  }
+}
+
+/* ================= КАРТА КУРСА, ФОКУС-УРОКИ, ИНТЕРАКТИВ И ШТОРКА ШПАРГАЛКИ ================= */
+.hebrew-map-header,
+.hebrew-continue-card,
+.hebrew-learner-me-card,
+.hebrew-done-card,
+.hebrew-word-quiz-card {
+  background-color: var(--bg-surface);
+  border: 1.5px solid var(--border-subtle);
+  border-radius: 14px;
+  box-shadow: var(--shadow-card);
+  padding: 1.15rem 1.3rem;
+}
+
+.hebrew-map-header {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.hebrew-map-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.hebrew-back-link {
+  align-self: flex-start;
+  background: transparent;
+  border: none;
+  padding: 0;
+  font-family: 'Inter', sans-serif;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--blue-accent);
+  cursor: pointer;
+}
+
+.hebrew-back-link:hover {
+  text-decoration: underline;
+}
+
+.hebrew-track-purpose {
+  font-size: 0.84rem;
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+
+.hebrew-continue-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem 1.25rem;
+  background: linear-gradient(135deg, var(--bg-surface) 0%, var(--bg-tint) 100%);
+  border-color: #B6D2F2;
+}
+
+.hebrew-continue-info {
+  flex: 1 1 260px;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.hebrew-continue-title {
+  font-family: 'Oswald', sans-serif;
+  font-size: 1.28rem;
+  color: var(--navy-deep);
+  line-height: 1.25;
+}
+
+.hebrew-continue-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.hebrew-start-btn {
+  padding: 0.62rem 1.2rem;
+  font-size: 0.95rem;
+}
+
+.hebrew-lesson-roadmap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.hebrew-roadmap-item {
+  width: 100%;
+  text-align: left;
+  background-color: var(--bg-surface);
+  border: 1.5px solid var(--border-subtle);
+  border-radius: 13px;
+  padding: 0.9rem 1.1rem;
+  display: grid;
+  grid-template-columns: 42px 1fr auto;
+  align-items: center;
+  gap: 0.85rem;
+  cursor: pointer;
+  transition: border-color 0.18s ease, transform 0.18s ease, box-shadow 0.18s ease;
+}
+
+.hebrew-roadmap-item:hover {
+  border-color: var(--blue-accent);
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-hover);
+}
+
+.hebrew-roadmap-item.done {
+  border-color: #86EFAC;
+}
+
+.hebrew-roadmap-num {
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
+  background-color: var(--bg-tint);
+  border: 1.5px solid var(--border-subtle);
+  color: var(--navy-deep);
+  font-family: 'Oswald', sans-serif;
+  font-size: 1.1rem;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.hebrew-roadmap-num.done {
+  background-color: #16A34A;
+  border-color: #16A34A;
+  color: #FFFFFF;
+}
+
+.hebrew-roadmap-body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.18rem;
+}
+
+.hebrew-roadmap-kicker {
+  font-family: 'Oswald', sans-serif;
+  font-size: 0.76rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--blue-accent);
+}
+
+.hebrew-roadmap-title {
+  font-family: 'Oswald', sans-serif;
+  font-size: 1.12rem;
+  color: var(--navy-deep);
+  line-height: 1.25;
+}
+
+.hebrew-roadmap-goal {
+  font-size: 0.84rem;
+  color: var(--text-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.hebrew-roadmap-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.32rem;
+}
+
+.hebrew-roadmap-arrow {
+  font-family: 'Oswald', sans-serif;
+  font-size: 0.82rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--blue-accent);
+  white-space: nowrap;
+}
+
+/* Фокус-режим урока */
+.hebrew-focus-topbar {
+  background-color: var(--bg-surface);
+  border: 1.5px solid var(--border-subtle);
+  border-radius: 12px;
+  padding: 0.65rem 0.9rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+
+.hebrew-focus-title {
+  font-family: 'Oswald', sans-serif;
+  font-size: 1rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--navy-deep);
+}
+
+.hebrew-steps-nav {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.45rem;
+}
+
+.hebrew-step-pill {
+  background-color: var(--bg-surface);
+  border: 1.5px solid var(--border-subtle);
+  border-radius: 10px;
+  padding: 0.48rem 0.45rem;
+  font-family: 'Oswald', sans-serif;
+  font-size: 0.84rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+
+.hebrew-step-pill.passed {
+  border-color: #93C5FD;
+  color: var(--navy-deep);
+}
+
+.hebrew-step-pill.active {
+  background: linear-gradient(135deg, var(--navy-deep) 0%, var(--navy-mid) 100%);
+  border-color: var(--navy-deep);
+  color: #FFFFFF;
+}
+
+.hebrew-step-content {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.hebrew-reader-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.55rem;
+}
+
+.hebrew-ctrl-pill {
+  background-color: var(--bg-surface);
+  border: 1.5px solid var(--border-subtle);
+  border-radius: 999px;
+  padding: 0.34rem 0.82rem;
+  font-family: 'Inter', sans-serif;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+
+.hebrew-ctrl-pill.active {
+  background-color: #E0F2FE;
+  border-color: var(--blue-accent);
+  color: #0369A1;
+}
+
+.hebrew-reader-hint {
+  font-size: 0.84rem;
+  color: var(--text-muted);
+}
+
+.hebrew-dialogue-row.interactive {
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.18s ease, background-color 0.18s ease;
+}
+
+.hebrew-dialogue-row.interactive:hover {
+  border-color: var(--blue-accent);
+}
+
+.hebrew-dialogue-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  width: 100%;
+}
+
+.hebrew-dialogue-tap-hint {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+
+.hebrew-dialogue-reveal {
+  margin-top: 0.35rem;
+  padding-top: 0.42rem;
+  border-top: 1px dashed var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 0.18rem;
+  width: 100%;
+}
+
+.hebrew-tap-word {
+  background: transparent;
+  border: none;
+  border-bottom: 1.5px dashed var(--blue-accent);
+  padding: 0 0.08rem;
+  margin: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  border-radius: 4px;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.hebrew-tap-word:hover,
+.hebrew-tap-word.active {
+  background-color: rgba(10, 116, 218, 0.14);
+  color: var(--blue-accent);
+}
+
+.hebrew-word-popover {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  padding: 0.72rem 0.95rem;
+  border-radius: 11px;
+  background-color: var(--bg-surface);
+  border: 1.5px solid var(--blue-accent);
+  box-shadow: 0 8px 20px -8px rgba(10, 116, 218, 0.25);
+}
+
+.hebrew-word-popover-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.45rem 0.6rem;
+}
+
+.hebrew-word-popover-heb {
+  font-size: 1.38rem;
+  font-weight: 700;
+  color: var(--navy-deep);
+}
+
+.hebrew-word-popover-ru {
+  font-size: 0.94rem;
+  font-weight: 600;
+  color: var(--text-main);
+}
+
+.hebrew-reading-ru-box {
+  background-color: var(--bg-tint);
+  border-left: 3px solid var(--blue-accent);
+  border-radius: 10px;
+  padding: 0.78rem 0.95rem;
+  font-size: 0.94rem;
+  line-height: 1.65;
+  color: var(--text-main);
+}
+
+.hebrew-mini-example.tap-tile {
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.16s ease;
+}
+
+.hebrew-mini-example.tap-tile:hover {
+  border-color: var(--blue-accent);
+}
+
+.hebrew-focus-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.7rem;
+  padding-top: 0.3rem;
+}
+
+.hebrew-focus-footer-right {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+}
+
+/* Мини-квиз слов */
+.hebrew-word-quiz-card {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.hebrew-quiz-word-box {
+  text-align: center;
+  padding: 1.15rem 1rem;
+  border-radius: 12px;
+  background-color: var(--bg-tint);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.hebrew-quiz-next-btn {
+  align-self: flex-end;
+}
+
+.hebrew-quiz-done-box {
+  text-align: center;
+  padding: 1.1rem 0.5rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.hebrew-quiz-done-score {
+  font-family: 'Oswald', sans-serif;
+  font-size: 1.6rem;
+  font-weight: 700;
+  color: var(--navy-deep);
+}
+
+/* Экран завершения урока и Личная карточка ученика */
+.hebrew-done-card {
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.85rem;
+  padding: 1.8rem 1.4rem;
+}
+
+.hebrew-done-icon {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background-color: #16A34A;
+  color: #FFFFFF;
+  font-size: 1.7rem;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.hebrew-done-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.65rem;
+  width: 100%;
+  max-width: 520px;
+}
+
+.hebrew-stat-tile {
+  background-color: var(--bg-tint);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  padding: 0.68rem 0.6rem;
+  text-align: center;
+}
+
+.hebrew-stat-val {
+  font-family: 'Oswald', sans-serif;
+  font-size: 1.25rem;
+  font-weight: 700;
+  color: var(--navy-deep);
+}
+
+.hebrew-stat-lbl {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.hebrew-done-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.65rem;
+}
+
+.hebrew-top-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.hebrew-learner-me-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.hebrew-xp-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.34rem 0.85rem;
+  border-radius: 999px;
+  background-color: #E0F2FE;
+  border: 1.5px solid var(--blue-accent);
+  color: #0369A1;
+  font-family: 'Oswald', sans-serif;
+  font-size: 0.96rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.leaderboard-row.hebrew-me-row {
+  border-color: var(--blue-accent);
+}
+
+/* Шторка / модалка шпаргалки */
+.hebrew-grammar-dialog {
+  max-width: 820px;
+}
+
+.hebrew-grammar-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+/* Тёмная тема для нового UX курса (строго без золота/жёлтого) */
+[data-theme="dark"] .hebrew-map-header,
+[data-theme="dark"] .hebrew-continue-card,
+[data-theme="dark"] .hebrew-learner-me-card,
+[data-theme="dark"] .hebrew-done-card,
+[data-theme="dark"] .hebrew-word-quiz-card,
+[data-theme="dark"] .hebrew-focus-topbar,
+[data-theme="dark"] .hebrew-roadmap-item,
+[data-theme="dark"] .hebrew-word-popover {
+  background: #0D213A;
+  background-color: #0D213A;
+  border-color: #1E3E66;
+  color: #E8F1FC;
+}
+
+[data-theme="dark"] .hebrew-continue-card {
+  background: linear-gradient(135deg, #0D213A 0%, #132F54 100%);
+  border-color: #29558A;
+}
+
+[data-theme="dark"] .hebrew-roadmap-item:hover,
+[data-theme="dark"] .hebrew-word-popover {
+  border-color: #38BDF8;
+}
+
+[data-theme="dark"] .hebrew-roadmap-item.done {
+  border-color: #22C55E;
+}
+
+[data-theme="dark"] .hebrew-roadmap-num,
+[data-theme="dark"] .hebrew-step-pill,
+[data-theme="dark"] .hebrew-ctrl-pill,
+[data-theme="dark"] .hebrew-quiz-word-box,
+[data-theme="dark"] .hebrew-stat-tile,
+[data-theme="dark"] .hebrew-reading-ru-box {
+  background-color: #102847;
+  border-color: #1E3E66;
+  color: #E8F1FC;
+}
+
+[data-theme="dark"] .hebrew-roadmap-num.done {
+  background-color: #16A34A;
+  border-color: #22C55E;
+  color: #FFFFFF;
+}
+
+[data-theme="dark"] .hebrew-step-pill.active {
+  background: linear-gradient(135deg, #0284C7 0%, #1D4ED8 100%);
+  border-color: #38BDF8;
+  color: #FFFFFF;
+}
+
+[data-theme="dark"] .hebrew-ctrl-pill.active,
+[data-theme="dark"] .hebrew-xp-pill {
+  background-color: rgba(56, 189, 248, 0.16);
+  border-color: #38BDF8;
+  color: #BAE6FD;
+}
+
+[data-theme="dark"] .hebrew-tap-word {
+  border-bottom-color: #38BDF8;
+}
+
+[data-theme="dark"] .hebrew-tap-word:hover,
+[data-theme="dark"] .hebrew-tap-word.active {
+  background-color: rgba(56, 189, 248, 0.2);
+  color: #BAE6FD;
+}
+
+@media (max-width: 640px) {
+  .hebrew-steps-nav {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .hebrew-roadmap-item {
+    grid-template-columns: 36px 1fr;
+    gap: 0.65rem;
+  }
+  .hebrew-roadmap-right {
+    grid-column: 2;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .hebrew-done-stats {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ================= КОМПАКТНЫЙ КАТАЛОГ НИГУНИМ (VARIANT 2) ================= */
+.nigun-hub-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.55rem 0.85rem;
+  margin-bottom: 0.65rem;
+  position: relative;
+}
+
+.nigun-hub-header .section-segmented-switch {
+  margin-bottom: 0;
+}
+
+.nigun-hub-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.42rem;
+  position: relative;
+}
+
+.nigun-r2-pill,
+.nigun-r2-info-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-family: 'Inter', sans-serif;
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1.25;
+  padding: 0.35rem 0.72rem;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.18s ease, background-color 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.nigun-r2-pill {
+  background-color: var(--bg-surface);
+  border: 1.5px solid var(--border-subtle);
+  color: var(--navy-deep);
+}
+
+.nigun-r2-pill:hover {
+  border-color: var(--blue-accent);
+  background-color: var(--bg-tint);
+  color: var(--blue-accent);
+}
+
+.nigun-r2-pill.active {
+  background-color: var(--blue-accent);
+  border-color: var(--blue-accent);
+  color: #FFFFFF;
+  box-shadow: 0 4px 12px -3px rgba(10, 116, 218, 0.35);
+}
+
+.nigun-r2-info-btn {
+  background-color: var(--bg-tint);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+}
+
+.nigun-r2-info-btn:hover,
+.nigun-r2-info-btn[aria-expanded="true"],
+.nigun-r2-info-btn.active {
+  border-color: var(--blue-accent);
+  color: var(--blue-accent);
+  background-color: var(--bg-surface);
+}
+
+.nigun-r2-popover {
+  width: 100%;
+  margin: 0 0 0.65rem;
+  padding: 0.6rem 0.85rem;
+  border-radius: 10px;
+  border: 1px solid #B6D2F2;
+  background-color: var(--bg-tint);
+  color: var(--navy-deep);
+  font-size: 0.83rem;
+  line-height: 1.42;
+}
+
+.nigun-hub-header > .nigun-r2-popover {
+  flex: 1 0 100%;
+  margin: 0.1rem 0 0;
+}
+
+.nigun-hub-status > .nigun-r2-popover {
+  position: absolute;
+  top: calc(100% + 0.4rem);
+  right: 0;
+  width: min(380px, calc(100vw - 2rem));
+  margin: 0;
+  z-index: 60;
+  box-shadow: 0 14px 30px -8px rgba(7, 22, 43, 0.24);
+}
+
+.nigun-r2-popover[hidden] {
+  display: none;
+}
+
+.nigun-r2-meta {
+  font-size: 0.81rem;
+  font-weight: 500;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.nigun-controls-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.75rem;
+  margin-bottom: 0.65rem;
+  padding: 0.48rem 0.78rem;
+  background-color: var(--bg-surface);
+  border: 1.5px solid var(--border-subtle);
+  border-radius: 11px;
+}
+
+.nigun-section-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  flex: 1 1 260px;
+  min-width: 0;
+  max-width: 420px;
+}
+
+.nigun-step-btn {
+  width: 30px;
+  height: 30px;
+  flex: 0 0 30px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-page);
+  color: var(--navy-deep);
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: border-color 0.16s ease, background-color 0.16s ease, color 0.16s ease;
+}
+
+.nigun-step-btn:hover:not(:disabled) {
+  border-color: var(--blue-accent);
+  background-color: var(--bg-tint);
+  color: var(--blue-accent);
+}
+
+.nigun-step-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.nigun-select-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.82rem;
+  min-width: 0;
+}
+
+.nigun-select-label {
+  color: var(--text-muted);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.nigun-filter-select {
+  padding: 0.32rem 0.6rem;
+  min-height: 36px;
+  height: auto;
+  line-height: 1.25;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-page);
+  color: var(--navy-deep);
+  font-family: 'Inter', sans-serif;
+  font-size: 0.82rem;
+  font-weight: 500;
+  cursor: pointer;
+  max-width: 230px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nigun-filter-select.nigun-section-select {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.nigun-filter-select:focus {
+  outline: none;
+  border-color: var(--blue-accent);
+}
+
+.nigun-reset-btn {
+  margin-left: auto;
+  padding: 0.3rem 0.72rem;
+  font-family: 'Inter', sans-serif;
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: 0;
+  border-radius: 8px;
+}
+
+.nigun-row-dur {
+  font-size: 0.77rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  margin-right: 0.15rem;
+  white-space: nowrap;
+}
+
+.nigun-pending-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.14rem 0.48rem;
+  border-radius: 999px;
+  font-size: 0.71rem;
+  font-weight: 600;
+  background-color: var(--bg-tint);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.nigun-row.is-pending-r2 {
+  opacity: 0.9;
+}
+
+.nigun-row.is-pending-r2 .nigun-row-play {
+  background-color: var(--bg-page);
+  border-style: dashed;
+  border-color: var(--border-subtle);
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+
+.nigun-row.is-pending-r2:hover .nigun-row-play {
+  border-color: var(--blue-accent);
+  color: var(--blue-accent);
+  background-color: var(--bg-tint);
+}
+
+.nigun-row-secondary {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.38rem;
+}
+
+.nigun-row-more-btn {
+  display: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-page);
+  color: var(--navy-deep);
+  font-size: 1rem;
+  font-weight: 700;
+  cursor: pointer;
+  align-items: center;
+  justify-content: center;
+  transition: border-color 0.16s ease, background-color 0.16s ease, color 0.16s ease;
+}
+
+.nigun-row-more-btn:hover,
+.nigun-row-more-btn[aria-expanded="true"] {
+  border-color: var(--blue-accent);
+  background-color: var(--bg-tint);
+  color: var(--blue-accent);
+}
+
+.nigun-row-more-menu {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.38rem;
+}
+
+.nigun-load-more-wrap {
+  display: flex;
+  justify-content: center;
+  margin-top: 0.85rem;
+}
+
+.nigun-load-more-btn {
+  min-width: 240px;
+}
+
+/* Тёмная тема для Нигуним (строго navy / sky-blue, без золота и жёлтого) */
+[data-theme="dark"] .nigun-r2-pill {
+  background-color: #102847;
+  border-color: #254C7C;
+  color: #E8F1FC;
+}
+
+[data-theme="dark"] .nigun-r2-pill:hover {
+  background-color: #16365E;
+  border-color: #38BDF8;
+  color: #BAE6FD;
+}
+
+[data-theme="dark"] .nigun-r2-pill.active {
+  background: linear-gradient(135deg, #0284C7 0%, #1D4ED8 100%);
+  border-color: #38BDF8;
+  color: #FFFFFF;
+}
+
+[data-theme="dark"] .nigun-r2-info-btn {
+  background-color: #0D213A;
+  border-color: #1E3E66;
+  color: #9CB4D1;
+}
+
+[data-theme="dark"] .nigun-r2-info-btn:hover,
+[data-theme="dark"] .nigun-r2-info-btn[aria-expanded="true"],
+[data-theme="dark"] .nigun-r2-info-btn.active {
+  background-color: #132D4E;
+  border-color: #38BDF8;
+  color: #7DD3FC;
+}
+
+[data-theme="dark"] .nigun-r2-popover {
+  background-color: #102847;
+  border-color: #1E3E66;
+  color: #E8F1FC;
+}
+
+[data-theme="dark"] .nigun-hub-status > .nigun-r2-popover {
+  box-shadow: 0 14px 30px -8px rgba(2, 8, 18, 0.65);
+}
+
+[data-theme="dark"] .nigun-r2-meta {
+  color: #9CB4D1;
+}
+
+[data-theme="dark"] .nigun-col-chip {
+  background-color: #0D213A;
+  border-color: #1E3E66;
+  color: #E8F1FC;
+}
+
+[data-theme="dark"] .nigun-col-chip.is-r2-pending {
+  background-color: #09182B;
+  border-color: #1E3E66;
+  color: #9CB4D1;
+}
+
+[data-theme="dark"] .nigun-col-chip:hover {
+  background-color: #132D4E;
+  border-color: #38BDF8;
+  color: #BAE6FD;
+}
+
+[data-theme="dark"] .nigun-col-chip.active {
+  background: linear-gradient(135deg, #0284C7 0%, #1D4ED8 100%);
+  border-color: #38BDF8;
+  color: #FFFFFF;
+}
+
+[data-theme="dark"] .nigun-controls-row {
+  background-color: #0D213A;
+  border-color: #1E3E66;
+}
+
+[data-theme="dark"] .nigun-step-btn {
+  background-color: #09182B;
+  border-color: #1E3E66;
+  color: #E8F1FC;
+}
+
+[data-theme="dark"] .nigun-step-btn:hover:not(:disabled) {
+  background-color: #132D4E;
+  border-color: #38BDF8;
+  color: #BAE6FD;
+}
+
+[data-theme="dark"] .nigun-row:hover {
+  background-color: #132D4E;
+  border-color: #38BDF8;
+}
+
+[data-theme="dark"] .nigun-row.active-track {
+  border-color: #38BDF8;
+  background: linear-gradient(90deg, #16365E 0%, #0D213A 100%);
+}
+
+[data-theme="dark"] .nigun-row.active-track .nigun-row-title {
+  color: #7DD3FC;
+}
+
+[data-theme="dark"] .nigun-row-play {
+  background-color: #132D4E;
+  border-color: #1E3E66;
+  color: #E8F1FC;
+}
+
+[data-theme="dark"] .nigun-row:not(.is-pending-r2):hover .nigun-row-play,
+[data-theme="dark"] .nigun-row.active-track .nigun-row-play {
+  background: linear-gradient(135deg, #0284C7 0%, #1D4ED8 100%);
+  border-color: #38BDF8;
+  color: #FFFFFF;
+}
+
+[data-theme="dark"] .nigun-row.is-pending-r2 .nigun-row-play {
+  background-color: #09182B;
+  border-color: #1E3E66;
+  color: #9CB4D1;
+}
+
+[data-theme="dark"] .nigun-row.is-pending-r2:hover .nigun-row-play {
+  background-color: #102847;
+  border-color: #38BDF8;
+  color: #BAE6FD;
+}
+
+[data-theme="dark"] .nigun-pending-badge {
+  background-color: #102847;
+  border-color: #1E3E66;
+  color: #9CB4D1;
+}
+
+[data-theme="dark"] .nigun-row-more-btn {
+  background-color: #102847;
+  border-color: #1E3E66;
+  color: #E8F1FC;
+}
+
+[data-theme="dark"] .nigun-row-more-btn:hover,
+[data-theme="dark"] .nigun-row-more-btn[aria-expanded="true"] {
+  background-color: #132D4E;
+  border-color: #38BDF8;
+  color: #BAE6FD;
+}
+
+[data-theme="dark"] .nigun-row-share.copied {
+  background-color: #102847;
+  border-color: #38BDF8;
+  color: #BAE6FD;
+}
+
+[data-theme="dark"] .nigun-filter-select {
+  background-color: #09182B;
+  border-color: #1E3E66;
+  color: #E8F1FC;
+}
+
+[data-theme="dark"] .nigun-select-label,
+[data-theme="dark"] .nigun-row-dur {
+  color: #9CB4D1;
+}
+
+@media (max-width: 640px) {
+  .nigun-hub-header {
+    gap: 0.45rem;
+    margin-bottom: 0.55rem;
+  }
+
+  .nigun-hub-status {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .nigun-hub-status > .nigun-r2-popover {
+    left: 0;
+    right: 0;
+    width: 100%;
+  }
+
+  .nigun-r2-pill,
+  .nigun-r2-info-btn {
+    padding: 0.34rem 0.65rem;
+    font-size: 0.78rem;
+  }
+
+  .nigun-controls-row {
+    gap: 0.4rem;
+    padding: 0.5rem 0.62rem;
+  }
+
+  .nigun-section-group {
+    flex: 1 1 100%;
+    max-width: none;
+  }
+
+  .nigun-step-btn {
+    width: 34px;
+    height: 34px;
+    flex: 0 0 34px;
+  }
+
+  .nigun-select-group {
+    flex: 1 1 calc(50% - 0.25rem);
+    min-width: 0;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.16rem;
+  }
+
+  .nigun-select-label {
+    font-size: 0.72rem;
+  }
+
+  .nigun-filter-select {
+    width: 100%;
+    max-width: none;
+    min-height: 36px;
+    height: auto;
+  }
+
+  .nigun-reset-btn {
+    width: 100%;
+    margin-left: 0;
+    text-align: center;
+  }
+
+  .nigun-list-toolbar {
+    padding: 0.46rem 0.65rem;
+    gap: 0.45rem;
+  }
+
+  .nigun-row-more-btn {
+    display: inline-flex;
+  }
+
+  .nigun-row-more-menu {
+    display: none;
+    position: absolute;
+    right: 0;
+    top: calc(100% + 0.35rem);
+    z-index: 90;
+    background-color: var(--bg-surface);
+    border: 1.5px solid var(--border-subtle);
+    border-radius: 10px;
+    padding: 0.38rem;
+    box-shadow: 0 14px 30px -8px rgba(7, 22, 43, 0.25);
+    gap: 0.35rem;
+    align-items: center;
+    flex-wrap: nowrap;
+  }
+
+  .nigun-row-more-menu.open {
+    display: flex;
+  }
+
+  [data-theme="dark"] .nigun-row-more-menu {
+    background-color: #0D213A;
+    border-color: #1E3E66;
+    box-shadow: 0 14px 30px -8px rgba(2, 8, 18, 0.65);
+  }
+
+  .nigun-row-more-menu .nigun-icon-action,
+  .nigun-row-more-menu .nigun-row-share,
+  .nigun-row-more-menu .nigun-row-dl,
+  .nigun-row-more-menu .nigun-row-article {
+    min-height: 36px;
+    min-width: 36px;
+  }
+
+  .nigun-row-bookmark,
+  .nigun-row-actions > .nigun-icon-action {
+    width: 36px;
+    height: 36px;
+  }
+}
+
+@media (max-width: 420px) {
+  .nigun-row-dur {
+    display: none;
   }
 }
 

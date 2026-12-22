@@ -1,5 +1,5 @@
 # КОНТЕКСТ 1 • HTML И PWA (АТО • תשפ״ז)
-_Автоматически собрано из ветки `main`: 2026-12-21 07:33 UTC_
+_Автоматически собрано из ветки `main`: 2026-12-22 07:17 UTC_
 
 ---
 
@@ -43,8 +43,8 @@ _Автоматически собрано из ветки `main`: 2026-12-21 07
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Oswald:wght@500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=20261221-1" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Hebrew:wght@400;500;600;700&family=Oswald:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css?v=20261221-8" />
 
   <!-- Yandex.Metrika counter -->
   <script type="text/javascript">
@@ -124,6 +124,7 @@ _Автоматически собрано из ветки `main`: 2026-12-21 07
           <div class="more-menu-wrap" id="moreMenuWrap">
             <button type="button" class="filter-btn more-menu-btn" id="moreMenuToggle" aria-expanded="false" aria-haspopup="menu">Ещё ▾</button>
             <div class="more-menu-popover" id="moreMenuPopover" role="menu">
+              <button type="button" class="more-menu-item more-menu-item-beta" data-mode="HEBREW" role="menuitem"><span>Курс иврита</span><span class="ato-beta-pill">Beta</span></button>
               <button type="button" class="more-menu-item" data-mode="NEWS" role="menuitem">Новости</button>
               <button type="button" class="more-menu-item" data-mode="ABOUT" role="menuitem">О сообществе</button>
               <button type="button" class="more-menu-item" data-mode="DONATE" role="menuitem">Пожертвования</button>
@@ -133,7 +134,6 @@ _Автоматически собрано из ветки `main`: 2026-12-21 07
                 <span class="more-menu-theme-label">Тема</span>
                 <div class="more-theme-segmented" role="group" aria-label="Тема">
                   <button type="button" class="more-theme-btn" data-theme-choice="light" aria-pressed="false">Светлая</button>
-                  <button type="button" class="more-theme-btn" data-theme-choice="sepia" aria-pressed="false">Сепия</button>
                   <button type="button" class="more-theme-btn" data-theme-choice="dark" aria-pressed="false">Тёмная</button>
                 </div>
               </div>
@@ -158,6 +158,7 @@ _Автоматически собрано из ветки `main`: 2026-12-21 07
 
       <section class="bottom-community-dock" id="bottomCommunityDock" aria-label="Дополнительные разделы и связь">
         <div class="bottom-dock-links">
+          <button type="button" class="dock-pill-btn dock-pill-beta" data-mode-jump="HEBREW">Курс иврита <span class="ato-beta-pill">Beta</span></button>
           <button type="button" class="dock-pill-btn" data-mode-jump="NEWS">Новости</button>
           <button type="button" class="dock-pill-btn" data-mode-jump="ABOUT">О сообществе</button>
           <button type="button" class="dock-pill-btn" data-mode-jump="DONATE">Поддержать АТО</button>
@@ -247,6 +248,20 @@ _Автоматически собрано из ветки `main`: 2026-12-21 07
     </div>
   </div>
 
+  <!-- Шпаргалка по грамматике иврита (Биньяны и Предлоги) -->
+  <div class="legal-modal hebrew-grammar-modal" id="hebrewGrammarModal" role="dialog" aria-modal="true" aria-labelledby="hebrewGrammarModalTitle">
+    <div class="legal-dialog hebrew-grammar-dialog">
+      <div class="legal-toolbar">
+        <div class="legal-title-wrap">
+          <span class="diamond"></span>
+          <h2 class="legal-title" id="hebrewGrammarModalTitle">Шпаргалка по грамматике</h2>
+        </div>
+        <button type="button" id="hebrewGrammarCloseBtn" class="pdf-close-btn" aria-label="Закрыть шпаргалку">Закрыть ✕</button>
+      </div>
+      <div class="legal-body hebrew-grammar-modal-body" id="hebrewGrammarModalBody"></div>
+    </div>
+  </div>
+
   <div id="nigunPlayerBar" class="nigun-player-bar" aria-label="Плеер нигуна">
     <div class="nigun-player-inner">
       <div class="nigun-player-info">
@@ -280,7 +295,9 @@ _Автоматически собрано из ветки `main`: 2026-12-21 07
 
   <div id="atoToast" class="ato-toast" role="status" aria-live="polite"></div>
   <button type="button" id="scrollTopBtn" class="scroll-top-btn" aria-label="Наверх" title="Наверх">↑</button>
-  <script src="app.js?v=20261221-1"></script>
+  <script src="data/hebrew_course_data.js?v=20261221-8"></script>
+  <script src="hebrew_course.js?v=20261221-8"></script>
+  <script src="app.js?v=20261221-8"></script>
 </body>
 </html>
 
@@ -327,7 +344,7 @@ _Автоматически собрано из ветки `main`: 2026-12-21 07
 ## Файл: `sw.js`
 
 ```javascript
-const STATIC_CACHE = "ato-static-v9";
+const STATIC_CACHE = "ato-static-v16";
 const DATA_CACHE = "ato-data-v1";
 const AUDIO_CACHE = "ato-audio-v1";
 const OFFLINE_CACHE = "ato-offline-v1";
@@ -336,10 +353,13 @@ const MAX_AUDIO_CACHE_ITEMS = 20;
 const APP_SHELL = [
   "./",
   "./index.html",
-  "./style.css?v=20261221-1",
-  "./app.js?v=20261221-1",
+  "./style.css?v=20261221-8",
+  "./app.js?v=20261221-8",
   "./data/quiz.json",
+  "./data/nigunim_catalog.json",
   "./data/quote_cards/manifest.json",
+  "./data/hebrew_course_data.js?v=20261221-8",
+  "./hebrew_course.js?v=20261221-8",
   "./logo.png",
   "./icon-192.png",
   "./icon-512.png",
