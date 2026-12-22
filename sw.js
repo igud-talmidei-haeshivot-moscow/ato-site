@@ -1,4 +1,4 @@
-const STATIC_CACHE = "ato-static-v11";
+const STATIC_CACHE = "ato-static-v16";
 const DATA_CACHE = "ato-data-v1";
 const AUDIO_CACHE = "ato-audio-v1";
 const OFFLINE_CACHE = "ato-offline-v1";
@@ -7,12 +7,13 @@ const MAX_AUDIO_CACHE_ITEMS = 20;
 const APP_SHELL = [
   "./",
   "./index.html",
-  "./style.css?v=20261221-3",
-  "./app.js?v=20261221-3",
+  "./style.css?v=20261221-8",
+  "./app.js?v=20261221-8",
   "./data/quiz.json",
+  "./data/nigunim_catalog.json",
   "./data/quote_cards/manifest.json",
-  "./data/hebrew_course_data.js?v=20261221-3",
-  "./hebrew_course.js?v=20261221-3",
+  "./data/hebrew_course_data.js?v=20261221-8",
+  "./hebrew_course.js?v=20261221-8",
   "./logo.png",
   "./icon-192.png",
   "./icon-512.png",
