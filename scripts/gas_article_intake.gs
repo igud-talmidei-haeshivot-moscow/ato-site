@@ -177,7 +177,7 @@ const POST_WIZARD_TYPES = {
 
 const POST_WIZARD_ORDER = ['site_update', 'news', 'new_issue', 'spoiler'];
 const DEDUP_TTL_SECONDS = 10800;        // 3 часа
-const UPDATE_DEDUP_TTL_SECONDS = 3600;  // 1 час
+const UPDATE_DEDUP_TTL_SECONDS = 21600; // 6 часов (макс. TTL CacheService) + персистентный буфер в PropertiesService
 const ALLOWLIST_CACHE_TTL_SECONDS = 60; // 60 сек
 const MIN_ARTICLE_TEXT_LEN = 10;
 const CHARS_PER_PRINT_PAGE = 2300;
@@ -232,12 +232,17 @@ function doPost(e) {
           : (srcMsg.text || srcMsg.caption || (srcMsg.voice ? '[voice]' : (srcMsg.photo ? '[photo]' : (srcMsg.document ? '[document]' : ''))))
       ).slice(0, 60);
 
-      if (hasProcessedUpdate_(payload.update_id)) {
+      if (hasProcessedUpdate_(payload.update_id) || isUpdateInFlight_(payload.update_id)) {
         setDebugBranch_('dedup_already_replied');
         return okText_('ok');
       }
 
-      handleTelegramUpdate_(payload);
+      markUpdateInFlight_(payload.update_id);
+      try {
+        handleTelegramUpdate_(payload);
+      } finally {
+        clearUpdateInFlight_(payload.update_id);
+      }
 
       const skipMarkBranches = {
         ignored_group: true,
@@ -329,6 +334,14 @@ function setupWebhook() {
   const cfg = getConfig_();
   if (!cfg.botToken) throw new Error('Не задано свойство скрипта TG_BOT_TOKEN');
   if (!cfg.webAppUrl) throw new Error('Не задано свойство скрипта WEB_APP_URL');
+
+  const allowDirectGas = String(PropertiesService.getScriptProperties().getProperty('ALLOW_DIRECT_GAS_WEBHOOK') || '').trim().toUpperCase() === 'TRUE';
+  if (/script\.google\.com/i.test(cfg.webAppUrl) && !allowDirectGas) {
+    throw new Error(
+      'STOP: WEB_APP_URL указывает напрямую на script.google.com (Apps Script отдаёт 302 Found, из-за чего Telegram бесконечно повторяет сообщения и бот спамит!). ' +
+      'Ставьте webhook ТОЛЬКО через Cloudflare Worker: https://ato-tg-bot.sovkovegor18.workers.dev/?setup=<TG_WEBHOOK_SECRET>'
+    );
+  }
 
   const whRes = tgApi_(cfg.botToken, 'setWebhook', {
     url: cfg.webAppUrl,
@@ -812,12 +825,50 @@ function jsonOutput_(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
 }
 
+function isUpdateInFlight_(updateId) {
+  return Boolean(CacheService.getScriptCache().get('tg_inflight_' + String(updateId)));
+}
+
+function markUpdateInFlight_(updateId) {
+  CacheService.getScriptCache().put('tg_inflight_' + String(updateId), '1', 60);
+}
+
+function clearUpdateInFlight_(updateId) {
+  CacheService.getScriptCache().remove('tg_inflight_' + String(updateId));
+}
+
 function hasProcessedUpdate_(updateId) {
-  return Boolean(CacheService.getScriptCache().get('tg_upd_' + String(updateId)));
+  const key = String(updateId);
+  if (CacheService.getScriptCache().get('tg_upd_' + key)) return true;
+  try {
+    const raw = PropertiesService.getScriptProperties().getProperty('PROCESSED_UPDATE_IDS') || '';
+    if (raw && (',' + raw + ',').indexOf(',' + key + ',') !== -1) {
+      CacheService.getScriptCache().put('tg_upd_' + key, '1', UPDATE_DEDUP_TTL_SECONDS);
+      return true;
+    }
+  } catch (e) {}
+  return false;
 }
 
 function markUpdateProcessed_(updateId) {
-  CacheService.getScriptCache().put('tg_upd_' + String(updateId), '1', UPDATE_DEDUP_TTL_SECONDS);
+  const key = String(updateId);
+  CacheService.getScriptCache().put('tg_upd_' + key, '1', UPDATE_DEDUP_TTL_SECONDS);
+  try {
+    const lock = LockService.getScriptLock();
+    const got = lock.tryLock(1500);
+    try {
+      const props = PropertiesService.getScriptProperties();
+      const raw = props.getProperty('PROCESSED_UPDATE_IDS') || '';
+      const arr = raw ? raw.split(',').filter(Boolean) : [];
+      if (arr.indexOf(key) === -1) {
+        arr.push(key);
+        if (arr.length > 200) arr.splice(0, arr.length - 200);
+        props.setProperty('PROCESSED_UPDATE_IDS', arr.join(','));
+      }
+    } finally {
+      if (got) lock.releaseLock();
+    }
+  } catch (e) {}
 }
 
 function sha1Hex_(inputStr) {

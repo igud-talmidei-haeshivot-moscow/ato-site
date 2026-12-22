@@ -254,10 +254,13 @@ test('/allow: редактор не может выдавать роли', () =>
   assert.ok(!rows.some(r => String(r[0]) === '9009'));
 });
 
-test('dedup: один и тот же update_id отрабатывает один раз', () => {
+test('dedup: один и тот же update_id отрабатывает один раз (даже после сброса CacheService)', () => {
   const env = setup();
   const u = env.msg(USERS.editor, '/status');
-  env.post(u); env.post(u);
+  env.post(u);
+  // Имитируем потерю/истечение CacheService при повторной доставке 302 от Telegram
+  env.cacheStore.clear();
+  env.post(u);
   assert.equal(env.sent().length, 1);
 });
 
