@@ -3265,7 +3265,7 @@ function handleMessage_(msg, cfg) {
       sendWisdomCard_(cfg, chatId, msgId, userKey);
       return;
     }
-    if (rBtn === 'reader_ask') {
+    if (rBtn === 'reader_ask' || /^\/start(?:@\w+)?\s+anon\b/i.test(text)) {
       setDebugBranch_('reader_ask_prompt');
       setPendingAction_(userKey, 'reader_question');
       tgSendMessage_(cfg, chatId, 'Напишите ваш вопрос или идею одним сообщением — я передам её редакции анонимно.', msgId, buildReaderKeyboard_());

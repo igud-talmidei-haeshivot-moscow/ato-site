@@ -8,7 +8,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const PROD_BOT_USERNAMES = ['tg_token_atobot'];
+const PROD_BOT_USERNAMES = ['tg_token_atobot', 'ato_moscow_bot'];
 let envPath = path.join(__dirname, '..', '..', '.env.test');
 if (!fs.existsSync(envPath)) envPath = 'C:\\Users\\и\\.gemini\\antigravity\\scratch\\ato-site\\.env.test';
 if (!fs.existsSync(envPath)) { console.error('Нет .env.test (скопируйте .env.test.example)'); process.exit(2); }

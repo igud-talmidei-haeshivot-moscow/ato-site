@@ -224,6 +224,8 @@ test('/newtask: выбор автора → «Название | Рубрика 
 
 test('reader: анонимный вопрос → Reader_Questions; подписка переключается', () => {
   const env = setup();
+  env.post(env.msg(USERS.reader, '/start anon'));
+  assert.match(env.lastText(), /вопрос или идею/i);
   env.post(env.cb(USERS.reader, 'reader:ask'));
   env.post(env.msg(USERS.reader, 'Когда выйдет номер за Тевет?'));
   const q = env.spreadsheets.TEST_ARCHIVE.sheets['Reader_Questions'];
