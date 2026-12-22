@@ -1,5 +1,5 @@
 # КОНТЕКСТ 3 • ЛОГИКА APP.JS (АТО • תשפ״ז)
-_Автоматически собрано из ветки `main`: 2026-12-22 07:17 UTC_
+_Автоматически собрано из ветки `main`: 2026-12-22 09:41 UTC_
 
 ---
 
@@ -18,7 +18,7 @@ const DONATION_URL = "https://t.me/ATO_Moscow";
 const AUTH_API_URL = (typeof window !== "undefined" && window.ATO_AUTH_API_URL
   ? String(window.ATO_AUTH_API_URL)
   : "https://ato-tg-bot.sovkovegor18.workers.dev").trim().replace(/\/+$/, "");
-const TG_LOGIN_BOT_USERNAME = "TG_TOKEN_ATObot";
+const TG_LOGIN_BOT_USERNAME = "ATO_Moscow_bot";
 const DEFAULT_R2_AUDIO_BASE_URL = "https://pub-43fa129a8389429bac80856e7f1ea145.r2.dev";
 const APP_ASSET_VERSION = "20261221-8";
 const NIGUN_CATALOG_URL = "./data/nigunim_catalog.json";
@@ -65,7 +65,8 @@ let currentNewsCategory = "ALL";
 let currentCalendarFilter = null;
 let sheetsLoadFailed = false;
 
-const ATO_BOT_URL = "https://t.me/TG_TOKEN_ATObot";
+const ATO_BOT_URL = "https://t.me/ATO_Moscow_bot";
+const ATO_BOT_ANON_URL = "https://t.me/ATO_Moscow_bot?start=anon";
 const BOOKMARKS_STORAGE_KEY = "ato_bookmarks_v1";
 const LAST_NIGUN_STORAGE_KEY = "ato_last_nigun_v1";
 const QUIZ_BEST_STORAGE_KEY = "ato_quiz_best_v1";
@@ -4593,7 +4594,7 @@ function buildAnonQuestionBanner(compact = false) {
       </div>
       <p class="anon-question-text">Есть вопрос к редакции, личная тема или предложение для нового выпуска? Напишите нам анонимно через бота АТО.</p>
     </div>
-    <a href="${ATO_BOT_URL}" target="_blank" rel="noopener noreferrer" class="anon-question-btn">
+    <a href="${ATO_BOT_ANON_URL}" target="_blank" rel="noopener noreferrer" class="anon-question-btn">
       <span>Анонимный вопрос / предложить тему</span>
       <span>↗</span>
     </a>
@@ -6972,7 +6973,7 @@ function renderSettingsTabView(bodyEl, p) {
   notifyTitle.textContent = "Напоминания о новых выпусках";
   const notifyDesc = document.createElement("div");
   notifyDesc.className = "settings-row-desc";
-  notifyDesc.textContent = "Подписка управляется в Telegram-боте @TG_TOKEN_ATObot (кнопка «🔔 Новый выпуск», тихое сообщение 1 раз в месяц при выходе номера).";
+  notifyDesc.textContent = "Подписка управляется в Telegram-боте @ATO_Moscow_bot (кнопка «🔔 Новый выпуск», тихое сообщение 1 раз в месяц при выходе номера).";
   notifyInfo.append(notifyTitle, notifyDesc);
 
   const notifyLink = document.createElement("a");
@@ -6980,7 +6981,7 @@ function renderSettingsTabView(bodyEl, p) {
   notifyLink.target = "_blank";
   notifyLink.rel = "noopener noreferrer";
   notifyLink.className = "quote-btn";
-  notifyLink.textContent = "Открыть @TG_TOKEN_ATObot ↗";
+  notifyLink.textContent = "Открыть @ATO_Moscow_bot ↗";
   notifyCard.append(notifyInfo, notifyLink);
   list.appendChild(notifyCard);
 
