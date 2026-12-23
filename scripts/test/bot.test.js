@@ -403,14 +403,46 @@ test('v6.5 /questions: лента с пагинацией, взять в ном�
   assert.ok(env.sent().some(m => m.reply_markup && JSON.stringify(m.reply_markup).includes('q:page:2')));
 
   // Взять в номер / архив / пересылка
+  assert.match(texts, /Что делают кнопки:/);
+  assert.match(texts, /Взять в номер — ставит пометку/);
+  assert.match(texts, /В архив — скрывает из новых/);
+  assert.match(texts, /Переслать — отправляет анонимный текст/);
+  assert.match(texts, /20\.12\.2026/);
+
+  // На 2-й странице подсказка не дублируется
+  env.resetCalls();
+  env.post(env.cb(USERS.editor, 'q:page:2'));
+  const page2Texts = env.sent().map(m => m.text).join('\n');
+  assert.match(page2Texts, /Вопрос 1/);
+  assert.ok(!page2Texts.includes('Что делают кнопки:'));
+
+  env.resetCalls();
   env.post(env.cb(USERS.editor, 'q:take:4'));
   assert.equal(env.spreadsheets.TEST_ARCHIVE.sheets['Reader_Questions'].rows[3][2], 'Взят в номер');
+  assert.match(env.lastText(), /сам не добавляется|Новая задача/);
+  env.resetCalls();
   env.post(env.cb(USERS.editor, 'q:arch:2'));
   assert.equal(env.spreadsheets.TEST_ARCHIVE.sheets['Reader_Questions'].rows[1][2], 'В архиве');
+  assert.match(env.lastText(), /в таблице сохранён/);
   env.resetCalls();
   env.post(env.cb(USERS.editor, 'q:fwdto:3:' + USERS.author.id));
   assert.ok(env.sent().some(m => String(m.chat_id) === String(USERS.author.id) && m.text.includes('Вопрос 2')));
   assert.match(env.spreadsheets.TEST_ARCHIVE.sheets['Reader_Questions'].rows[2][2], /Переслан/);
+  assert.match(env.lastText(), /Статус в таблице:/);
+});
+
+test('v6.5 /questions: форматирует Date и сырые GMT-строки как dd.MM.yyyy', () => {
+  const env = setup();
+  env.spreadsheets.TEST_ARCHIVE.addSheet('Reader_Questions', [
+    ['дата', 'текст', 'статус'],
+    [new Date('2026-12-22T00:00:00+03:00'), 'Вопрос с Date', 'Новый'],
+    ['Tue Dec 22 2026 00:00:00 GMT+0300 (Moskou-standaardtijd)', 'Вопрос с GMT-строкой', 'Новый'],
+  ]);
+  env.post(env.msg(USERS.editor, '/questions'));
+  const texts = env.sent().map(m => m.text).join('\n');
+  assert.match(texts, /Вопрос #2 · 22\.12\.2026/);
+  assert.match(texts, /Вопрос #3 · 22\.12\.2026/);
+  assert.ok(!/GMT\+|Moskou-standaardtijd/.test(texts), 'сырой формат даты не должен попадать пользователю: ' + texts);
 });
 
 test('v6.5 /release_notify: только admin, превью, антидубль, тест-режим и отписка при 403', () => {

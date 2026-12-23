@@ -1907,6 +1907,28 @@ function executeReleaseNotify_(cfg, chatId, msgId, userKey, nonce, role) {
   );
 }
 
+function formatQuestionDate_(val) {
+  if (val === null || val === undefined || val === '') return '';
+  if (Object.prototype.toString.call(val) === '[object Date]' && !isNaN(val.getTime())) {
+    const datePart = Utilities.formatDate(val, 'Europe/Moscow', 'dd.MM.yyyy');
+    const timePart = Utilities.formatDate(val, 'Europe/Moscow', 'HH:mm');
+    return timePart && timePart !== '00:00' ? (datePart + ' ' + timePart) : datePart;
+  }
+  const s = String(val).trim();
+  if (!s) return '';
+  const isoMatch = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (isoMatch) return isoMatch[3] + '.' + isoMatch[2] + '.' + isoMatch[1];
+  if (/\bGMT[+-]\d{4}\b/i.test(s)) {
+    const parsed = new Date(s.replace(/\s*\([^)]*\)\s*$/, ''));
+    if (!isNaN(parsed.getTime())) {
+      const datePart = Utilities.formatDate(parsed, 'Europe/Moscow', 'dd.MM.yyyy');
+      const timePart = Utilities.formatDate(parsed, 'Europe/Moscow', 'HH:mm');
+      return timePart && timePart !== '00:00' ? (datePart + ' ' + timePart) : datePart;
+    }
+  }
+  return s;
+}
+
 function getNewReaderQuestions_(cfg) {
   const ss = SpreadsheetApp.openById(cfg.archiveSheetId);
   const sheet = ss.getSheetByName(READER_QUESTIONS_SHEET_NAME);
@@ -1915,7 +1937,7 @@ function getNewReaderQuestions_(cfg) {
   const out = [];
   for (let i = 1; i < values.length; i++) {
     const row = values[i] || [];
-    const dateStr = String(row[0] || '').trim();
+    const dateStr = formatQuestionDate_(row[0]);
     const text = String(row[1] || '').trim();
     const status = String(row[2] || '').trim();
     if (!text) continue;
@@ -1953,10 +1975,22 @@ function sendQuestionsFeed_(cfg, chatId, replyToMessageId, offset, role) {
       tgSendMessage_(cfg, chatId, 'Больше новых вопросов нет.', replyToMessageId, buildMenuInlineKeyboard_(role));
       return;
     }
+    const headerLines = [
+      '❓ Новые анонимные вопросы (' + (start + 1) + '–' + (start + slice.length) + ' из ' + list.length + '):',
+    ];
+    if (start === 0) {
+      headerLines.push(
+        '',
+        'Что делают кнопки:',
+        '• 📥 Взять в номер — ставит пометку «Взят в номер» и убирает из новых (статья сама НЕ создаётся — чтобы поручить ответ автору, нажмите «➕ Новая задача»).',
+        '• 🗄 В архив — скрывает из новых (строка остаётся в таблице на будущее).',
+        '• 📨 Переслать — отправляет анонимный текст выбранному сотруднику в личку и помечает, кому передан.'
+      );
+    }
     tgSendMessage_(
       cfg,
       chatId,
-      '❓ Новые анонимные вопросы (' + (start + 1) + '–' + (start + slice.length) + ' из ' + list.length + '):',
+      headerLines.join('\n'),
       replyToMessageId
     );
     slice.forEach(function(q) {
@@ -1997,7 +2031,13 @@ function sendQuestionForwardPicker_(cfg, chatId, replyToMessageId, rowNum, role)
     return [{ text: u.name + ' (' + u.role + ')', callback_data: 'q:fwdto:' + rowNum + ':' + u.userId }];
   });
   rows.push([{ text: '⬅️ Назад к вопросам', callback_data: 'q:page:0' }]);
-  tgSendMessage_(cfg, chatId, 'Кому переслать анонимный вопрос #' + rowNum + '?', replyToMessageId, { inline_keyboard: rows });
+  tgSendMessage_(
+    cfg,
+    chatId,
+    'Кому переслать анонимный вопрос #' + rowNum + '?\nБот отправит текст вопроса в личку и пометит в таблице, кто его взял.',
+    replyToMessageId,
+    { inline_keyboard: rows }
+  );
 }
 
 function forwardReaderQuestion_(cfg, chatId, replyToMessageId, rowNum, targetUserId, role) {
@@ -2019,7 +2059,13 @@ function forwardReaderQuestion_(cfg, chatId, replyToMessageId, rowNum, targetUse
     return;
   }
   sheet.getRange(r, 3).setValue('Переслан (' + targetName + ')');
-  tgSendMessage_(cfg, chatId, '✅ Вопрос #' + r + ' переслан: ' + targetName + '.', replyToMessageId, buildMenuInlineKeyboard_(role));
+  tgSendMessage_(
+    cfg,
+    chatId,
+    '✅ Вопрос #' + r + ' анонимно переслан в личку: ' + targetName + '.\nСтатус в таблице: «Переслан (' + targetName + ')».',
+    replyToMessageId,
+    buildMenuInlineKeyboard_(role)
+  );
 }
 
 function sendReadyConfirm_(cfg, chatId, replyToMessageId, fileId, role) {
@@ -2925,7 +2971,13 @@ function handleCallbackQuery_(cb, cfg) {
       setDebugBranch_('cb_q_take');
       try {
         const res = updateReaderQuestionStatus_(cfg, parts[2], 'Взят в номер');
-        tgSendMessage_(cfg, chatId, '📥 Вопрос #' + res.rowNum + ' отмечен: «Взят в номер».', msg.message_id, buildMenuInlineKeyboard_(role));
+        tgSendMessage_(
+          cfg,
+          chatId,
+          '📥 Вопрос #' + res.rowNum + ' отмечен: «Взят в номер» и убран из новых.\nВ план статей он сам не добавляется — чтобы поручить ответ автору, нажмите «➕ Новая задача» (/newtask).',
+          msg.message_id,
+          buildMenuInlineKeyboard_(role)
+        );
       } catch (err) {
         tgSendMessage_(cfg, chatId, 'Ошибка обновления вопроса: ' + (err && err.message ? err.message : String(err)), msg.message_id, buildMenuInlineKeyboard_(role));
       }
@@ -2936,7 +2988,13 @@ function handleCallbackQuery_(cb, cfg) {
       setDebugBranch_('cb_q_arch');
       try {
         const res = updateReaderQuestionStatus_(cfg, parts[2], 'В архиве');
-        tgSendMessage_(cfg, chatId, '🗄 Вопрос #' + res.rowNum + ' отправлен в архив.', msg.message_id, buildMenuInlineKeyboard_(role));
+        tgSendMessage_(
+          cfg,
+          chatId,
+          '🗄 Вопрос #' + res.rowNum + ' убран в архив (из списка новых скрыт, в таблице сохранён).',
+          msg.message_id,
+          buildMenuInlineKeyboard_(role)
+        );
       } catch (err) {
         tgSendMessage_(cfg, chatId, 'Ошибка архивирования вопроса: ' + (err && err.message ? err.message : String(err)), msg.message_id, buildMenuInlineKeyboard_(role));
       }
@@ -3929,7 +3987,7 @@ function sendHelp_(cfg, chatId, replyToMessageId, role) {
       '• ➕ Новая задача — назначить статью автору и отправить ему напоминание в личку.',
       '• ⏰ Дедлайны — сводка по горящим срокам (и пинги авторам, если срок близко).',
       '• ✅ Применить правки — автоматически заменяет пометки (было → стало) в текстах из папки «корректура» и даёт кнопку «Готово к сборке (Льву)».',
-      '• ❓ Вопросы — свежие анонимные вопросы от читателей: можно взять в номер, убрать в архив или переслать автору.',
+      '• ❓ Вопросы — свежие анонимные вопросы от читателей: «Взять в номер» (пометить для выпуска, без автозадачи), «В архив» (скрыть, сохранив в таблице) или «Переслать» (отправить сотруднику в личку).',
       '• ℹ️ Статус — ваша роль и Telegram ID.',
       '',
       'Команды: /article · /done · /photos · /queue · /plan · /checklist · /newtask · /digest · /apply_fixes · /questions · /cancel',
@@ -3944,7 +4002,7 @@ function sendHelp_(cfg, chatId, replyToMessageId, role) {
       '• 📂 Что в работе / 📊 План выпуска / ✅ Чеклист выпуска — быстрый обзор папок, статусов и готовности номера.',
       '• ➕ Новая задача / ⏰ Дедлайны — назначить работу автору и проверить горящие сроки.',
       '• ✅ Применить правки — применяет (было → стало) в «корректуре» и даёт кнопку «Готово к сборке (Льву)» с подтверждением и уведомлением дизайнеру.',
-      '• ❓ Вопросы — анонимные вопросы читателей (в номер, в архив или переслать автору).',
+      '• ❓ Вопросы — анонимные вопросы читателей: «Взять в номер» (пометить для выпуска, без автозадачи), «В архив» (скрыть, сохранив в таблице) или «Переслать» (в личку сотруднику).',
       '• 🔔 Рассылка выпуска — тихое уведомление подписчикам о новом номере с превью и защитой от повтора.',
       '• 📈 Статистика сайта — сводка по читателям (без личных ID и скрытых профилей).',
       '• 👥 Добавить доступ — как выдать роль участнику команды.',
