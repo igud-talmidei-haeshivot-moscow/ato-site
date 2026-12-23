@@ -330,7 +330,7 @@ test('v6.5 reader: строго 3 кнопки (Мысль дня, вопрос,
   assert.equal(kb.flat().length, 3, 'у reader должно быть ровно 3 кнопки');
   assert.deepEqual(kb.flat().map(b => b.callback_data), ['wisdom:next', 'reader:ask', 'reader:sub']);
 
-  for (const data of ['q:page:0', 'q:take:2', 'q:arch:2', 'q:fwd:2', 'rn:send:x', 'rn:cancel', 'rdy:ask:TEST_1', 'rdy:go:TEST_1', 'menu:questions', 'menu:release_notify', 'menu:stats']) {
+  for (const data of ['q:page:0', 'q:take:2', 'q:arch:2', 'q:fwd:2', 'q:reply:2', 'q:rsend:qr_1', 'q:rcancel:qr_1', 'rn:send:x', 'rn:cancel', 'rdy:ask:TEST_1', 'rdy:go:TEST_1', 'menu:questions', 'menu:release_notify', 'menu:stats']) {
     env.resetCalls();
     env.post(env.cb(USERS.reader, data));
     assert.ok(env.calls.telegram.some(c => c.method === 'answerCallbackQuery' && /только для редакции/i.test(c.text || '')), data);
@@ -443,6 +443,102 @@ test('v6.5 /questions: форматирует Date и сырые GMT-строк�
   assert.match(texts, /Вопрос #2 · 22\.12\.2026/);
   assert.match(texts, /Вопрос #3 · 22\.12\.2026/);
   assert.ok(!/GMT\+|Moskou-standaardtijd/.test(texts), 'сырой формат даты не должен попадать пользователю: ' + texts);
+});
+
+test('v6.5 /questions: анонимный ответ в ЛС (связь не в таблице, превью, антидубль, удаление связи после отправки)', () => {
+  const env = setup({ props: { GITHUB_REPOSITORY: 'prod/repo', TEST_MODE: 'FALSE' } });
+  // 1) Читатель отправляет вопрос -> в таблице нет user_id, в ScriptProperties сохраняется маршрут
+  env.post(env.cb(USERS.reader, 'reader:ask'));
+  assert.match(env.lastText(), /удаляет его после ответа/);
+  env.resetCalls();
+  env.post(env.msg(USERS.reader, 'Сколько стоит быть попечителем?'));
+  assert.match(env.lastText(), /пришлю ответ сюда в личку/);
+  const qSheet = env.spreadsheets.TEST_ARCHIVE.sheets['Reader_Questions'];
+  assert.ok(!JSON.stringify(qSheet.rows).includes(String(USERS.reader.id)), 'chat_id читателя НЕ должен попадать в таблицу');
+  assert.ok(env.props.READER_QUESTION_ROUTES, 'временный маршрут должен быть в ScriptProperties');
+
+  // 2) author не может нажимать q:reply:*
+  env.resetCalls();
+  env.post(env.cb(USERS.author, 'q:reply:2'));
+  assert.ok(env.calls.telegram.some(c => c.method === 'answerCallbackQuery' && /Нет доступа/.test(c.text || '')));
+
+  // 3) editor видит кнопку «↩️ Ответить в ЛС», пишет ответ, получает превью (без ID читателя)
+  env.resetCalls();
+  env.post(env.msg(USERS.editor, '/questions'));
+  const feedTexts = env.sent().map(m => m.text).join('\n');
+  assert.match(feedTexts, /Ответить в ЛС/);
+  assert.ok(!feedTexts.includes(String(USERS.reader.id)), 'редактор не должен видеть ID читателя');
+  assert.ok(env.sent().some(m => m.reply_markup && JSON.stringify(m.reply_markup).includes('q:reply:2')));
+
+  env.resetCalls();
+  env.post(env.cb(USERS.editor, 'q:reply:2'));
+  assert.match(env.lastText(), /шаг 1 из 2/);
+  env.resetCalls();
+  env.post(env.msg(USERS.editor, 'Напишите в @ATO_Moscow, всё подскажем!'));
+  assert.match(env.lastText(), /Превью анонимного ответа/);
+  const sendBtn = env.sent()[env.sent().length - 1].reply_markup.inline_keyboard[0][0].callback_data;
+  assert.match(sendBtn, /^q:rsend:qr_/);
+
+  // 4) Отправка: читатель получает ЛС, маршрут удалён, статус «Отвечен», ответ записан в 4-й столбец
+  env.resetCalls();
+  env.post(env.cb(USERS.editor, sendBtn));
+  const readerDm = env.sent().find(m => String(m.chat_id) === String(USERS.reader.id));
+  assert.ok(readerDm, 'читатель должен получить ЛС');
+  assert.match(readerDm.text, /Напишите в @ATO_Moscow/);
+  assert.ok(!readerDm.text.includes(USERS.editor.username || 'editor'), 'имя редактора не должно раскрываться читателю');
+  assert.equal(qSheet.rows[1][2], 'Отвечен');
+  assert.equal(qSheet.rows[1][3], 'Напишите в @ATO_Moscow, всё подскажем!');
+  assert.ok(!env.props.READER_QUESTION_ROUTES, 'маршрут должен удалиться сразу после отправки ответа');
+
+  // 5) Повторный клик по той же кнопке блокируется антидублем
+  env.resetCalls();
+  env.post(env.cb(USERS.editor, sendBtn));
+  assert.match(env.lastText(), /уже был отправлен|антидубль/);
+});
+
+test('v6.5 /questions: при блокировке бота (403) маршрут удаляется, а при отмене/архиве чистится', () => {
+  const env = setup({ props: { GITHUB_REPOSITORY: 'prod/repo', TEST_MODE: 'FALSE' } });
+  env.post(env.cb(USERS.reader, 'reader:ask'));
+  env.post(env.msg(USERS.reader, 'Первый вопрос'));
+  env.post(env.cb(USERS.reader, 'reader:ask'));
+  env.post(env.msg(USERS.reader, 'Второй вопрос'));
+
+  // Архивация удаляет маршрут для #2
+  env.resetCalls();
+  env.post(env.cb(USERS.editor, 'q:arch:2'));
+  assert.match(env.lastText(), /связь с чатом читателя удалена/);
+  assert.ok(!JSON.parse(env.props.READER_QUESTION_ROUTES)['2']);
+
+  // Для #3 симулируем 403 -> маршрут тоже удаляется, статус обновляется
+  env.post(env.cb(USERS.editor, 'q:reply:3'));
+  env.post(env.msg(USERS.editor, 'Ответ на второй'));
+  const sendBtn = env.sent()[env.sent().length - 1].reply_markup.inline_keyboard[0][0].callback_data;
+  const realFetch = env.ctx.UrlFetchApp.fetch;
+  env.ctx.UrlFetchApp.fetch = (url, opts) => {
+    const body = opts && opts.payload ? JSON.parse(opts.payload) : {};
+    if (String(url).endsWith('/sendMessage') && String(body.chat_id) === String(USERS.reader.id)) {
+      return { getResponseCode: () => 403, getContentText: () => JSON.stringify({ ok: false, error_code: 403, description: 'Forbidden: bot was blocked by the user' }) };
+    }
+    return realFetch(url, opts);
+  };
+  env.resetCalls();
+  env.post(env.cb(USERS.editor, sendBtn));
+  assert.match(env.lastText(), /заблокировал бота/);
+  assert.ok(!env.props.READER_QUESTION_ROUTES);
+  assert.match(env.spreadsheets.TEST_ARCHIVE.sheets['Reader_Questions'].rows[2][2], /Не доставлен/);
+});
+
+test('v6.5 /questions: старый вопрос без маршрута не показывает кнопку ответа в ЛС и поясняет это', () => {
+  const env = setup();
+  env.spreadsheets.TEST_ARCHIVE.addSheet('Reader_Questions', [
+    ['дата', 'текст', 'статус'],
+    ['2026-12-22', 'Старый вопрос без маршрута', 'Новый'],
+  ]);
+  env.post(env.msg(USERS.editor, '/questions'));
+  const card = env.sent().find(m => /Старый вопрос без маршрута/.test(m.text));
+  assert.ok(card);
+  assert.match(card.text, /Личный ответ недоступен/);
+  assert.ok(!JSON.stringify(card.reply_markup).includes('q:reply:'));
 });
 
 test('v6.5 /release_notify: только admin, превью, антидубль, тест-режим и отписка при 403', () => {

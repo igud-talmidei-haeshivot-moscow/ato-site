@@ -39,6 +39,10 @@ const ALLOWLIST_CACHE_KEY = 'tg_allowlist_sheet_v3';
 const JOURNAL_SHEET_NAME = 'Редакционный журнал - Тевет';
 const SITE_EXPORT_SHEET_NAME = 'Site_Export';
 const READER_QUESTIONS_SHEET_NAME = 'Reader_Questions';
+const READER_QUESTION_ROUTES_PROP = 'READER_QUESTION_ROUTES';
+const QUESTION_REPLY_MAX_ROUTES = 200;
+const QUESTION_REPLY_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
+const QUESTION_REPLY_DRAFT_TTL_SECONDS = 1800;
 const RELEASE_SUBSCRIBERS_SHEET_NAME = 'Release_Subscribers';
 const QUOTES_SHEET_NAME = 'Quotes';
 const DEFAULT_QUOTE_CARDS_BASE_URL = 'https://igud-talmidei-haeshivot-moscow.github.io/ato-site/data/quote_cards';
@@ -1204,16 +1208,99 @@ function runProofreadWithGemini_(cfg, chatId, msgId, role) {
 // Роль reader: анонимные вопросы и подписка на новый выпуск
 // ============================================================================
 
-function saveReaderQuestion_(cfg, questionText) {
+function loadQuestionReplyRoutes_() {
+  const raw = PropertiesService.getScriptProperties().getProperty(READER_QUESTION_ROUTES_PROP) || '';
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return {};
+    const now = Date.now();
+    const out = {};
+    Object.keys(parsed).forEach(function(k) {
+      const entry = parsed[k];
+      if (!entry || !entry.c) return;
+      const ts = Number(entry.t) || 0;
+      if (ts && (now - ts) > QUESTION_REPLY_MAX_AGE_MS) return;
+      out[String(k)] = { c: String(entry.c), t: ts || now };
+    });
+    return out;
+  } catch (e) {
+    return {};
+  }
+}
+
+function persistQuestionReplyRoutes_(routes) {
+  const keys = Object.keys(routes || {}).sort(function(a, b) {
+    return (Number(routes[a].t) || 0) - (Number(routes[b].t) || 0);
+  });
+  while (keys.length > QUESTION_REPLY_MAX_ROUTES) {
+    const oldest = keys.shift();
+    delete routes[oldest];
+  }
+  const props = PropertiesService.getScriptProperties();
+  if (!Object.keys(routes).length) props.deleteProperty(READER_QUESTION_ROUTES_PROP);
+  else props.setProperty(READER_QUESTION_ROUTES_PROP, JSON.stringify(routes));
+}
+
+function saveQuestionReplyRoute_(rowNum, chatId) {
+  const r = String(Number(rowNum) || '');
+  const cid = String(chatId || '').trim();
+  if (!r || !cid) return;
+  const routes = loadQuestionReplyRoutes_();
+  routes[r] = { c: cid, t: Date.now() };
+  persistQuestionReplyRoutes_(routes);
+}
+
+function getQuestionReplyRoute_(rowNum) {
+  const routes = loadQuestionReplyRoutes_();
+  return routes[String(Number(rowNum) || '')] || null;
+}
+
+function deleteQuestionReplyRoute_(rowNum) {
+  const r = String(Number(rowNum) || '');
+  if (!r) return false;
+  const lock = LockService.getScriptLock();
+  lock.waitLock(5000);
+  try {
+    const routes = loadQuestionReplyRoutes_();
+    if (!routes[r]) return false;
+    delete routes[r];
+    persistQuestionReplyRoutes_(routes);
+    return true;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function getQuestionReplyRowKey_(userKey) { return 'tg_qreply_row_' + userKey; }
+function getQuestionReplyDraftKey_(userKey, nonce) { return 'tg_qreply_draft_' + userKey + '_' + nonce; }
+function clearQuestionReplyState_(userKey, nonce) {
+  const cache = CacheService.getScriptCache();
+  cache.remove(getQuestionReplyRowKey_(userKey));
+  if (nonce) cache.remove(getQuestionReplyDraftKey_(userKey, nonce));
+}
+
+function saveReaderQuestion_(cfg, questionText, replyChatId) {
   const clean = String(questionText || '').trim();
   if (clean.length < 3) throw new Error('Вопрос слишком короткий.');
-  const ss = SpreadsheetApp.openById(cfg.archiveSheetId);
-  let sheet = ss.getSheetByName(READER_QUESTIONS_SHEET_NAME);
-  if (!sheet) {
-    sheet = ss.insertSheet(READER_QUESTIONS_SHEET_NAME);
-    sheet.appendRow(['дата', 'текст', 'статус']);
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const ss = SpreadsheetApp.openById(cfg.archiveSheetId);
+    let sheet = ss.getSheetByName(READER_QUESTIONS_SHEET_NAME);
+    if (!sheet) {
+      sheet = ss.insertSheet(READER_QUESTIONS_SHEET_NAME);
+      sheet.appendRow(['дата', 'текст', 'статус', 'ответ']);
+    }
+    sheet.appendRow([formatDateMoscow_(), clean, 'Новый']);
+    const rowNum = sheet.getLastRow();
+    if (replyChatId) {
+      saveQuestionReplyRoute_(rowNum, replyChatId);
+    }
+    return rowNum;
+  } finally {
+    lock.releaseLock();
   }
-  sheet.appendRow([formatDateMoscow_(), clean, 'Новый']);
 }
 
 function toggleReleaseSubscription_(cfg, userId) {
@@ -1934,6 +2021,7 @@ function getNewReaderQuestions_(cfg) {
   const sheet = ss.getSheetByName(READER_QUESTIONS_SHEET_NAME);
   if (!sheet) return [];
   const values = sheet.getDataRange().getValues();
+  const routes = loadQuestionReplyRoutes_();
   const out = [];
   for (let i = 1; i < values.length; i++) {
     const row = values[i] || [];
@@ -1943,7 +2031,14 @@ function getNewReaderQuestions_(cfg) {
     if (!text) continue;
     const stNorm = status.toLowerCase();
     if (stNorm === '' || stNorm === 'новый') {
-      out.push({ rowNum: i + 1, date: dateStr || 'без даты', text: text, status: status || 'Новый' });
+      const rNum = i + 1;
+      out.push({
+        rowNum: rNum,
+        date: dateStr || 'без даты',
+        text: text,
+        status: status || 'Новый',
+        canReply: Boolean(routes[String(rNum)] && routes[String(rNum)].c),
+      });
     }
   }
   out.reverse(); // свежие сверху
@@ -1982,8 +2077,9 @@ function sendQuestionsFeed_(cfg, chatId, replyToMessageId, offset, role) {
       headerLines.push(
         '',
         'Что делают кнопки:',
+        '• ↩️ Ответить в ЛС — бот анонимно отправит ваш ответ читателю от своего имени (редакция не видит, кто спросил; связь с чатом сразу удаляется после отправки).',
         '• 📥 Взять в номер — ставит пометку «Взят в номер» и убирает из новых (статья сама НЕ создаётся — чтобы поручить ответ автору, нажмите «➕ Новая задача»).',
-        '• 🗄 В архив — скрывает из новых (строка остаётся в таблице на будущее).',
+        '• 🗄 В архив — скрывает из новых и удаляет связь для ответа в ЛС (сама строка остаётся в таблице).',
         '• 📨 Переслать — отправляет анонимный текст выбранному сотруднику в личку и помечает, кому передан.'
       );
     }
@@ -1994,16 +2090,24 @@ function sendQuestionsFeed_(cfg, chatId, replyToMessageId, offset, role) {
       replyToMessageId
     );
     slice.forEach(function(q) {
-      const body = '📩 Вопрос #' + q.rowNum + ' · ' + q.date + '\n\n' + q.text.slice(0, 3500);
-      tgSendMessage_(cfg, chatId, body, null, {
-        inline_keyboard: [
-          [
-            { text: '📥 Взять в номер', callback_data: 'q:take:' + q.rowNum },
-            { text: '🗄 В архив', callback_data: 'q:arch:' + q.rowNum },
-          ],
-          [{ text: '📨 Переслать', callback_data: 'q:fwd:' + q.rowNum }],
+      const meta = q.canReply ? ' · 💬 можно ответить в ЛС' : '';
+      const foot = q.canReply ? '' : '\n\nℹ️ Личный ответ недоступен (вопрос без привязки к чату).';
+      const body = '📩 Вопрос #' + q.rowNum + ' · ' + q.date + meta + '\n\n' + q.text.slice(0, 3400) + foot;
+      const kbRows = [
+        [
+          { text: '📥 Взять в номер', callback_data: 'q:take:' + q.rowNum },
+          { text: '🗄 В архив', callback_data: 'q:arch:' + q.rowNum },
         ],
-      });
+      ];
+      if (q.canReply) {
+        kbRows.push([
+          { text: '↩️ Ответить в ЛС', callback_data: 'q:reply:' + q.rowNum },
+          { text: '📨 Переслать', callback_data: 'q:fwd:' + q.rowNum },
+        ]);
+      } else {
+        kbRows.push([{ text: '📨 Переслать', callback_data: 'q:fwd:' + q.rowNum }]);
+      }
+      tgSendMessage_(cfg, chatId, body, null, { inline_keyboard: kbRows });
     });
     const nextOffset = start + slice.length;
     if (nextOffset < list.length) {
@@ -2065,6 +2169,179 @@ function forwardReaderQuestion_(cfg, chatId, replyToMessageId, rowNum, targetUse
     '✅ Вопрос #' + r + ' анонимно переслан в личку: ' + targetName + '.\nСтатус в таблице: «Переслан (' + targetName + ')».',
     replyToMessageId,
     buildMenuInlineKeyboard_(role)
+  );
+}
+
+function startQuestionReply_(cfg, chatId, replyToMessageId, userKey, rowNum, role) {
+  const r = Number(rowNum);
+  if (!r || r < 2) throw new Error('Некорректный номер вопроса.');
+  const route = getQuestionReplyRoute_(r);
+  if (!route) {
+    tgSendMessage_(cfg, chatId, 'ℹ️ Для вопроса #' + r + ' нет связи с чатом читателя (возможно, вопрос старый или ответ уже отправлен).', replyToMessageId, buildMenuInlineKeyboard_(role));
+    return;
+  }
+  const ss = SpreadsheetApp.openById(cfg.archiveSheetId);
+  const sheet = ss.getSheetByName(READER_QUESTIONS_SHEET_NAME);
+  if (!sheet) throw new Error('Лист Reader_Questions не найден.');
+  const qText = String(sheet.getRange(r, 2).getValue() || '').trim();
+  if (!qText) throw new Error('Вопрос #' + r + ' не найден.');
+
+  CacheService.getScriptCache().put(getQuestionReplyRowKey_(userKey), String(r), QUESTION_REPLY_DRAFT_TTL_SECONDS);
+  setPendingAction_(userKey, 'q_reply_text');
+  const modeNote = isTestEnv_(cfg) ? '\n\n🧪 Тест-режим: ответ уйдёт ТОЛЬКО тестовому админу.' : '';
+  tgSendMessage_(
+    cfg,
+    chatId,
+    '↩️ Анонимный ответ на вопрос #' + r + ' (шаг 1 из 2)\n\n«' + qText.slice(0, 400) + '»\n\n' +
+    'Напишите ответ одним сообщением — на следующем шаге покажу превью перед отправкой.\nЧитатель получит его от имени бота (без вашего имени).' + modeNote,
+    replyToMessageId,
+    { inline_keyboard: [[{ text: '❌ Отмена', callback_data: 'q:rcancel' }]] }
+  );
+}
+
+function previewQuestionReply_(cfg, chatId, replyToMessageId, userKey, replyText, role) {
+  const cache = CacheService.getScriptCache();
+  const rawRow = cache.get(getQuestionReplyRowKey_(userKey));
+  const r = Number(rawRow);
+  if (!r || r < 2) {
+    setPendingAction_(userKey, '');
+    tgSendMessage_(cfg, chatId, '⏳ Время ожидания ответа истекло. Откройте /questions и нажмите «↩️ Ответить в ЛС» снова.', replyToMessageId, buildMenuInlineKeyboard_(role));
+    return;
+  }
+  const cleanReply = String(replyText || '').trim();
+  if (cleanReply.length < 2) {
+    tgSendMessage_(cfg, chatId, 'Ответ слишком короткий — напишите текст ответа или нажмите «❌ Отмена».', replyToMessageId, {
+      inline_keyboard: [[{ text: '❌ Отмена', callback_data: 'q:rcancel' }]],
+    });
+    return;
+  }
+  if (!getQuestionReplyRoute_(r)) {
+    clearQuestionReplyState_(userKey);
+    setPendingAction_(userKey, '');
+    tgSendMessage_(cfg, chatId, 'ℹ️ На вопрос #' + r + ' уже ответили или связь с чатом удалена.', replyToMessageId, buildMenuInlineKeyboard_(role));
+    return;
+  }
+  const ss = SpreadsheetApp.openById(cfg.archiveSheetId);
+  const sheet = ss.getSheetByName(READER_QUESTIONS_SHEET_NAME);
+  if (!sheet) throw new Error('Лист Reader_Questions не найден.');
+  const qText = String(sheet.getRange(r, 2).getValue() || '').trim();
+  const qExcerpt = qText.length > 200 ? (qText.slice(0, 200) + '…') : qText;
+  const trimmedReply = cleanReply.slice(0, 3500);
+  const nonce = 'qr_' + Utilities.getUuid().slice(0, 8);
+  cache.put(
+    getQuestionReplyDraftKey_(userKey, nonce),
+    JSON.stringify({ rowNum: r, text: trimmedReply, qExcerpt: qExcerpt }),
+    QUESTION_REPLY_DRAFT_TTL_SECONDS
+  );
+  cache.remove(getQuestionReplyRowKey_(userKey));
+  setPendingAction_(userKey, '');
+
+  const modeNote = isTestEnv_(cfg) ? '\n\n🧪 Тест-режим: сообщение уйдёт только тестовому админу.' : '';
+  const preview = [
+    '👀 Превью анонимного ответа на вопрос #' + r + ' (шаг 2 из 2):',
+    '',
+    'Вопрос:',
+    '«' + qExcerpt + '»',
+    '',
+    'Ваш ответ (уйдёт от имени бота, без вашего имени):',
+    trimmedReply,
+    '',
+    'После отправки связь с чатом читателя сразу удаляется.' + modeNote,
+  ].join('\n');
+  tgSendMessage_(cfg, chatId, preview, replyToMessageId, {
+    inline_keyboard: [
+      [{ text: '✅ Отправить в ЛС', callback_data: 'q:rsend:' + nonce }],
+      [{ text: '❌ Отмена', callback_data: 'q:rcancel:' + nonce }],
+    ],
+  });
+}
+
+function sendQuestionReply_(cfg, chatId, replyToMessageId, userKey, nonce, role) {
+  const cleanNonce = String(nonce || '').trim();
+  if (!cleanNonce) {
+    tgSendMessage_(cfg, chatId, 'Черновик ответа не найден или устарел.', replyToMessageId, buildMenuInlineKeyboard_(role));
+    return;
+  }
+  const cache = CacheService.getScriptCache();
+  const draftKey = getQuestionReplyDraftKey_(userKey, cleanNonce);
+  const sentKey = 'tg_qreply_sent_' + cleanNonce;
+  let draft = null;
+  const lock = LockService.getScriptLock();
+  lock.waitLock(5000);
+  try {
+    if (cache.get(sentKey)) {
+      tgSendMessage_(cfg, chatId, 'ℹ️ Этот ответ уже был отправлен (антидубль).', replyToMessageId, buildMenuInlineKeyboard_(role));
+      return;
+    }
+    const raw = cache.get(draftKey);
+    if (!raw) {
+      tgSendMessage_(cfg, chatId, '⏳ Черновик ответа не найден или истёк. Откройте /questions заново.', replyToMessageId, buildMenuInlineKeyboard_(role));
+      return;
+    }
+    draft = JSON.parse(raw);
+    cache.remove(draftKey);
+    cache.put(sentKey, '1', 3600);
+  } finally {
+    lock.releaseLock();
+  }
+
+  const r = Number(draft && draft.rowNum);
+  const route = getQuestionReplyRoute_(r);
+  if (!route) {
+    tgSendMessage_(cfg, chatId, 'ℹ️ На вопрос #' + r + ' уже ответили (или связь с чатом читателя удалена/истекла).', replyToMessageId, buildMenuInlineKeyboard_(role));
+    return;
+  }
+  const destId = isTestEnv_(cfg) ? OWNER_USER_ID : route.c;
+  const prefix = isTestEnv_(cfg) ? ('[ТЕСТ → читатель #' + r + '] ') : '';
+  const dmText = prefix + '💬 Ответ редакции АТО на ваш анонимный вопрос:\n\n«' + String(draft.qExcerpt || '') + '»\n\n' + String(draft.text || '');
+  const dmRes = tgSendMessage_(cfg, destId, dmText, null);
+  if (dmRes && dmRes.ok) {
+    deleteQuestionReplyRoute_(r);
+    const ss = SpreadsheetApp.openById(cfg.archiveSheetId);
+    const sheet = ss.getSheetByName(READER_QUESTIONS_SHEET_NAME);
+    if (sheet) {
+      if (!String(sheet.getRange(1, 4).getValue() || '').trim()) {
+        sheet.getRange(1, 4).setValue('ответ');
+      }
+      sheet.getRange(r, 3).setValue('Отвечен');
+      sheet.getRange(r, 4).setValue(String(draft.text || ''));
+    }
+    tgSendMessage_(
+      cfg,
+      chatId,
+      '✅ Ответ на вопрос #' + r + ' анонимно отправлен в личку.\nСтатус в таблице: «Отвечен». Связь с чатом читателя удалена.',
+      replyToMessageId,
+      buildMenuInlineKeyboard_(role)
+    );
+    return;
+  }
+
+  const errCode = Number(dmRes && dmRes.error_code) || 0;
+  const errDesc = String((dmRes && dmRes.description) || '');
+  if (errCode === 403 || /blocked|deactivated|chat not found/i.test(errDesc)) {
+    deleteQuestionReplyRoute_(r);
+    const ss = SpreadsheetApp.openById(cfg.archiveSheetId);
+    const sheet = ss.getSheetByName(READER_QUESTIONS_SHEET_NAME);
+    if (sheet) sheet.getRange(r, 3).setValue('Не доставлен (бот заблокирован)');
+    tgSendMessage_(
+      cfg,
+      chatId,
+      '⚠️ Не удалось доставить ответ на вопрос #' + r + ': читатель заблокировал бота или удалил чат. Связь с чатом удалена.',
+      replyToMessageId,
+      buildMenuInlineKeyboard_(role)
+    );
+    return;
+  }
+
+  // Временная ошибка Telegram: возвращаем черновик и оставляем связь для повтора
+  cache.remove(sentKey);
+  cache.put(draftKey, JSON.stringify(draft), QUESTION_REPLY_DRAFT_TTL_SECONDS);
+  tgSendMessage_(
+    cfg,
+    chatId,
+    '⚠️ Временная ошибка отправки ответа на вопрос #' + r + (errDesc ? (': ' + errDesc) : '') + '. Связь с чатом сохранена — попробуйте ещё раз.',
+    replyToMessageId,
+    { inline_keyboard: [[{ text: '🔁 Повторить отправку', callback_data: 'q:rsend:' + cleanNonce }], [{ text: '❌ Отмена', callback_data: 'q:rcancel:' + cleanNonce }]] }
   );
 }
 
@@ -2892,7 +3169,14 @@ function handleCallbackQuery_(cb, cfg) {
     tgAnswerCallback_(cfg, cb.id, '');
     setDebugBranch_('cb_reader_ask');
     setPendingAction_(userKey, 'reader_question');
-    tgSendMessage_(cfg, chatId, 'Напишите ваш вопрос или идею одним сообщением — я передам её редакции анонимно.', msg.message_id, buildReaderKeyboard_());
+    tgSendMessage_(
+      cfg,
+      chatId,
+      'Напишите ваш вопрос или идею одним сообщением — я передам её редакции анонимно.\n\n' +
+      '🔒 Редакция не видит, кто вы. Бот временно сохраняет технический адрес чата только чтобы один раз прислать вам ответ, и сразу удаляет его после ответа.',
+      msg.message_id,
+      buildReaderKeyboard_()
+    );
     return;
   }
   if (rawData === 'reader:sub') {
@@ -2971,10 +3255,13 @@ function handleCallbackQuery_(cb, cfg) {
       setDebugBranch_('cb_q_take');
       try {
         const res = updateReaderQuestionStatus_(cfg, parts[2], 'Взят в номер');
+        const replyHint = getQuestionReplyRoute_(res.rowNum)
+          ? '\n(Если хотите ещё ответить читателю лично — нажмите «↩️ Ответить в ЛС» до того, как вопрос уйдёт из новых.)'
+          : '';
         tgSendMessage_(
           cfg,
           chatId,
-          '📥 Вопрос #' + res.rowNum + ' отмечен: «Взят в номер» и убран из новых.\nВ план статей он сам не добавляется — чтобы поручить ответ автору, нажмите «➕ Новая задача» (/newtask).',
+          '📥 Вопрос #' + res.rowNum + ' отмечен: «Взят в номер» и убран из новых.\nВ план статей он сам не добавляется — чтобы поручить ответ автору, нажмите «➕ Новая задача» (/newtask).' + replyHint,
           msg.message_id,
           buildMenuInlineKeyboard_(role)
         );
@@ -2988,16 +3275,45 @@ function handleCallbackQuery_(cb, cfg) {
       setDebugBranch_('cb_q_arch');
       try {
         const res = updateReaderQuestionStatus_(cfg, parts[2], 'В архиве');
+        const hadRoute = deleteQuestionReplyRoute_(res.rowNum);
         tgSendMessage_(
           cfg,
           chatId,
-          '🗄 Вопрос #' + res.rowNum + ' убран в архив (из списка новых скрыт, в таблице сохранён).',
+          '🗄 Вопрос #' + res.rowNum + ' убран в архив (из списка новых скрыт, в таблице сохранён' + (hadRoute ? '; связь с чатом читателя удалена' : '') + ').',
           msg.message_id,
           buildMenuInlineKeyboard_(role)
         );
       } catch (err) {
         tgSendMessage_(cfg, chatId, 'Ошибка архивирования вопроса: ' + (err && err.message ? err.message : String(err)), msg.message_id, buildMenuInlineKeyboard_(role));
       }
+      return;
+    }
+    if (qAct === 'reply') {
+      tgAnswerCallback_(cfg, cb.id, '');
+      setDebugBranch_('cb_q_reply');
+      try {
+        startQuestionReply_(cfg, chatId, msg.message_id, userKey, parts[2], role);
+      } catch (err) {
+        tgSendMessage_(cfg, chatId, 'Ошибка подготовки ответа: ' + (err && err.message ? err.message : String(err)), msg.message_id, buildMenuInlineKeyboard_(role));
+      }
+      return;
+    }
+    if (qAct === 'rsend') {
+      tgAnswerCallback_(cfg, cb.id, 'Отправляю...');
+      setDebugBranch_('cb_q_rsend');
+      try {
+        sendQuestionReply_(cfg, chatId, msg.message_id, userKey, parts[2], role);
+      } catch (err) {
+        tgSendMessage_(cfg, chatId, 'Ошибка отправки ответа: ' + (err && err.message ? err.message : String(err)), msg.message_id, buildMenuInlineKeyboard_(role));
+      }
+      return;
+    }
+    if (qAct === 'rcancel') {
+      tgAnswerCallback_(cfg, cb.id, 'Отменено');
+      setDebugBranch_('cb_q_rcancel');
+      clearQuestionReplyState_(userKey, parts[2]);
+      setPendingAction_(userKey, '');
+      tgSendMessage_(cfg, chatId, '❌ Отправка анонимного ответа отменена.', msg.message_id, buildMenuInlineKeyboard_(role));
       return;
     }
     if (qAct === 'fwd') {
@@ -3294,6 +3610,7 @@ function handleCallbackQuery_(cb, cfg) {
     tgAnswerCallback_(cfg, cb.id, '');
     clearPostWizardState_(userKey);
     clearReleaseNotifyState_(userKey);
+    clearQuestionReplyState_(userKey);
     setPendingAction_(userKey, '');
     setDebugBranch_('cb_' + action);
     if (action === 'article') {
@@ -3361,8 +3678,14 @@ function handleMessage_(msg, cfg) {
       setDebugBranch_('reader_question_saved');
       setPendingAction_(userKey, '');
       try {
-        saveReaderQuestion_(cfg, text);
-        tgSendMessage_(cfg, chatId, '✅ Спасибо! Ваш вопрос сохранён анонимно.', msgId, buildReaderKeyboard_());
+        saveReaderQuestion_(cfg, text, chatId);
+        tgSendMessage_(
+          cfg,
+          chatId,
+          '✅ Спасибо! Ваш вопрос сохранён анонимно.\nКогда редакция ответит, я пришлю ответ сюда в личку (и сразу удалю связь с вашим чатом).',
+          msgId,
+          buildReaderKeyboard_()
+        );
       } catch (err) {
         tgSendMessage_(cfg, chatId, 'Не удалось сохранить вопрос: ' + (err && err.message ? err.message : String(err)), msgId, buildReaderKeyboard_());
       }
@@ -3377,7 +3700,14 @@ function handleMessage_(msg, cfg) {
     if (rBtn === 'reader_ask' || /^\/start(?:@\w+)?\s+anon\b/i.test(text)) {
       setDebugBranch_('reader_ask_prompt');
       setPendingAction_(userKey, 'reader_question');
-      tgSendMessage_(cfg, chatId, 'Напишите ваш вопрос или идею одним сообщением — я передам её редакции анонимно.', msgId, buildReaderKeyboard_());
+      tgSendMessage_(
+        cfg,
+        chatId,
+        'Напишите ваш вопрос или идею одним сообщением — я передам её редакции анонимно.\n\n' +
+        '🔒 Редакция не видит, кто вы. Бот временно сохраняет технический адрес чата только чтобы один раз прислать вам ответ, и сразу удаляет его после ответа.',
+        msgId,
+        buildReaderKeyboard_()
+      );
       return;
     }
     if (rBtn === 'reader_sub') {
@@ -3474,6 +3804,7 @@ function handleMessage_(msg, cfg) {
 
     if (cmd === 'start' || cmd === 'menu') {
       setDebugBranch_('cmd_' + cmd);
+      clearQuestionReplyState_(userKey);
       setPendingAction_(userKey, '');
       clearArticleBuffer_(userKey);
       sendMenu_(cfg, chatId, msgId, role);
@@ -3486,6 +3817,7 @@ function handleMessage_(msg, cfg) {
       clearArticleBuffer_(userKey);
       clearPostWizardState_(userKey);
       clearReleaseNotifyState_(userKey);
+      clearQuestionReplyState_(userKey);
       setPendingAction_(userKey, '');
       tgSendMessage_(cfg, chatId, 'Действие отменено.', msgId, buildMenuInlineKeyboard_(role));
       return;
@@ -3626,6 +3958,16 @@ function handleMessage_(msg, cfg) {
 
   // Активные состояния ожидания
   const pending = getPendingAction_(userKey);
+  if (pending === 'q_reply_text' && canUseAction_(role, 'questions')) {
+    setDebugBranch_('pending_q_reply_preview');
+    try {
+      previewQuestionReply_(cfg, chatId, msgId, userKey, text, role);
+    } catch (err) {
+      setPendingAction_(userKey, '');
+      tgSendMessage_(cfg, chatId, 'Ошибка подготовки ответа: ' + (err && err.message ? err.message : String(err)), msgId, buildMenuInlineKeyboard_(role));
+    }
+    return;
+  }
   if (pending === 'release_notify_text' && canUseAction_(role, 'release_notify')) {
     const cleanRn = String(text || '').trim();
     if (cleanRn.length < 5) {
@@ -3987,7 +4329,7 @@ function sendHelp_(cfg, chatId, replyToMessageId, role) {
       '• ➕ Новая задача — назначить статью автору и отправить ему напоминание в личку.',
       '• ⏰ Дедлайны — сводка по горящим срокам (и пинги авторам, если срок близко).',
       '• ✅ Применить правки — автоматически заменяет пометки (было → стало) в текстах из папки «корректура» и даёт кнопку «Готово к сборке (Льву)».',
-      '• ❓ Вопросы — свежие анонимные вопросы от читателей: «Взять в номер» (пометить для выпуска, без автозадачи), «В архив» (скрыть, сохранив в таблице) или «Переслать» (отправить сотруднику в личку).',
+      '• ❓ Вопросы — свежие анонимные вопросы от читателей: «↩️ Ответить в ЛС» (анонимный ответ читателю от имени бота с удалением связи), «Взять в номер» (пометить для выпуска, без автозадачи), «В архив» (скрыть, сохранив в таблице) или «Переслать» (сотруднику в личку).',
       '• ℹ️ Статус — ваша роль и Telegram ID.',
       '',
       'Команды: /article · /done · /photos · /queue · /plan · /checklist · /newtask · /digest · /apply_fixes · /questions · /cancel',
@@ -4002,7 +4344,7 @@ function sendHelp_(cfg, chatId, replyToMessageId, role) {
       '• 📂 Что в работе / 📊 План выпуска / ✅ Чеклист выпуска — быстрый обзор папок, статусов и готовности номера.',
       '• ➕ Новая задача / ⏰ Дедлайны — назначить работу автору и проверить горящие сроки.',
       '• ✅ Применить правки — применяет (было → стало) в «корректуре» и даёт кнопку «Готово к сборке (Льву)» с подтверждением и уведомлением дизайнеру.',
-      '• ❓ Вопросы — анонимные вопросы читателей: «Взять в номер» (пометить для выпуска, без автозадачи), «В архив» (скрыть, сохранив в таблице) или «Переслать» (в личку сотруднику).',
+      '• ❓ Вопросы — анонимные вопросы читателей: «↩️ Ответить в ЛС» (анонимно от имени бота с удалением связи), «Взять в номер» (пометить для выпуска, без автозадачи), «В архив» (скрыть, сохранив в таблице) или «Переслать» (в личку сотруднику).',
       '• 🔔 Рассылка выпуска — тихое уведомление подписчикам о новом номере с превью и защитой от повтора.',
       '• 📈 Статистика сайта — сводка по читателям (без личных ID и скрытых профилей).',
       '• 👥 Добавить доступ — как выдать роль участнику команды.',
