@@ -1,5 +1,5 @@
 # КОНТЕКСТ 1 • HTML И PWA (АТО • תשפ״ז)
-_Автоматически собрано из ветки `main`: 2026-12-23 13:32 UTC_
+_Автоматически собрано из ветки `main`: 2026-12-25 08:42 UTC_
 
 ---
 
@@ -44,7 +44,7 @@ _Автоматически собрано из ветки `main`: 2026-12-23 13
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Hebrew:wght@400;500;600;700&family=Oswald:wght@500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=20261222-1" />
+  <link rel="stylesheet" href="style.css?v=20261224-2" />
 
   <!-- Yandex.Metrika counter -->
   <script type="text/javascript">
@@ -128,7 +128,7 @@ _Автоматически собрано из ветки `main`: 2026-12-23 13
               <button type="button" class="more-menu-item" data-mode="NEWS" role="menuitem">Новости</button>
               <button type="button" class="more-menu-item" data-mode="ABOUT" role="menuitem">О сообществе</button>
               <button type="button" class="more-menu-item" data-mode="DONATE" role="menuitem">Пожертвования</button>
-              <a href="https://t.me/ATO_Moscow_bot?start=anon" target="_blank" rel="noopener noreferrer" class="more-menu-item more-menu-link" role="menuitem">Анонимный вопрос ↗</a>
+              <a href="https://t.me/TG_TOKEN_ATObot" target="_blank" rel="noopener noreferrer" class="more-menu-item more-menu-link" role="menuitem">Анонимный вопрос ↗</a>
               <div class="more-menu-divider" role="separator"></div>
               <div class="more-menu-theme-block">
                 <span class="more-menu-theme-label">Тема</span>
@@ -162,7 +162,7 @@ _Автоматически собрано из ветки `main`: 2026-12-23 13
           <button type="button" class="dock-pill-btn" data-mode-jump="NEWS">Новости</button>
           <button type="button" class="dock-pill-btn" data-mode-jump="ABOUT">О сообществе</button>
           <button type="button" class="dock-pill-btn" data-mode-jump="DONATE">Поддержать АТО</button>
-          <a href="https://t.me/ATO_Moscow_bot?start=anon" target="_blank" rel="noopener noreferrer" class="dock-pill-btn dock-bot-link">Анонимный вопрос в бот ↗</a>
+          <a href="https://t.me/TG_TOKEN_ATObot" target="_blank" rel="noopener noreferrer" class="dock-pill-btn dock-bot-link">Анонимный вопрос в бот ↗</a>
         </div>
       </section>
     </div>
@@ -295,9 +295,9 @@ _Автоматически собрано из ветки `main`: 2026-12-23 13
 
   <div id="atoToast" class="ato-toast" role="status" aria-live="polite"></div>
   <button type="button" id="scrollTopBtn" class="scroll-top-btn" aria-label="Наверх" title="Наверх">↑</button>
-  <script src="data/hebrew_course_data.js?v=20261222-1"></script>
-  <script src="hebrew_course.js?v=20261222-1"></script>
-  <script src="app.js?v=20261222-1"></script>
+  <script src="data/hebrew_course_data.js?v=20261224-2"></script>
+  <script src="hebrew_course.js?v=20261224-2"></script>
+  <script src="app.js?v=20261224-2"></script>
 </body>
 </html>
 
@@ -344,7 +344,7 @@ _Автоматически собрано из ветки `main`: 2026-12-23 13
 ## Файл: `sw.js`
 
 ```javascript
-const STATIC_CACHE = "ato-static-v17";
+const STATIC_CACHE = "ato-static-v18";
 const DATA_CACHE = "ato-data-v1";
 const AUDIO_CACHE = "ato-audio-v1";
 const OFFLINE_CACHE = "ato-offline-v1";
@@ -353,13 +353,13 @@ const MAX_AUDIO_CACHE_ITEMS = 20;
 const APP_SHELL = [
   "./",
   "./index.html",
-  "./style.css?v=20261222-1",
-  "./app.js?v=20261222-1",
+  "./style.css?v=20261224-2",
+  "./app.js?v=20261224-2",
   "./data/quiz.json",
   "./data/nigunim_catalog.json",
   "./data/quote_cards/manifest.json",
-  "./data/hebrew_course_data.js?v=20261222-1",
-  "./hebrew_course.js?v=20261222-1",
+  "./data/hebrew_course_data.js?v=20261224-2",
+  "./hebrew_course.js?v=20261224-2",
   "./logo.png",
   "./icon-192.png",
   "./icon-512.png",

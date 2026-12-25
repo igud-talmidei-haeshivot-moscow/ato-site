@@ -1,5 +1,5 @@
 # КОНТЕКСТ 2 • СТИЛИ CSS (АТО • תשפ״ז)
-_Автоматически собрано из ветки `main`: 2026-12-23 13:32 UTC_
+_Автоматически собрано из ветки `main`: 2026-12-25 08:42 UTC_
 
 ---
 
@@ -8316,6 +8316,260 @@ body.player-open .ato-toast {
 @media (max-width: 420px) {
   .nigun-row-dur {
     display: none;
+  }
+}
+
+/* ================= ВИТРИНА «СВЕЖИЕ МАТЕРИАЛЫ» (СИММЕТРИЧНАЯ 2×2 СЕТКА) ================= */
+.fresh-showcase-section {
+  margin-bottom: 1.75rem;
+}
+
+.fresh-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.fresh-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.9rem;
+}
+
+.fresh-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 0.72rem;
+  padding: 1rem 1.15rem;
+  border-radius: 14px;
+  background-color: var(--bg-surface);
+  border: 1.5px solid var(--border-subtle);
+  box-shadow: var(--shadow-card);
+  transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+  animation: fadeSlideUp 0.38s ease-out both;
+}
+
+.fresh-card.is-clickable {
+  cursor: pointer;
+}
+
+.fresh-card:hover {
+  transform: translateY(-2px);
+  border-color: #93B9E6;
+  box-shadow: 0 12px 24px -12px rgba(7, 22, 43, 0.2);
+}
+
+.fresh-card.is-latest {
+  background: linear-gradient(160deg, #FFFFFF 0%, #F1F7FE 100%);
+  border-color: #9FC5EE;
+}
+
+.fresh-card-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem 0.65rem;
+}
+
+.fresh-card-badges {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.fresh-new-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.18rem 0.58rem;
+  border-radius: 999px;
+  background: linear-gradient(135deg, var(--blue-accent) 0%, var(--blue-bright) 100%);
+  color: #FFFFFF;
+  font-family: 'Oswald', sans-serif;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.fresh-num-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.7rem;
+  height: 1.45rem;
+  padding: 0 0.4rem;
+  border-radius: 7px;
+  font-family: 'Oswald', sans-serif;
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--blue-accent);
+  background-color: #EBF4FE;
+  border: 1px solid #C6DDF7;
+}
+
+.fresh-rubric-label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.fresh-author-pill {
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-tint);
+  color: var(--navy-mid);
+  font-family: inherit;
+  font-size: 0.76rem;
+  font-weight: 600;
+  padding: 0.18rem 0.58rem;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+}
+
+.fresh-author-pill:hover {
+  background-color: #E3F0FC;
+  border-color: var(--blue-accent);
+  color: var(--blue-accent);
+}
+
+.fresh-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.fresh-card-title {
+  font-family: 'Inter', sans-serif;
+  font-size: 1.06rem;
+  font-weight: 700;
+  line-height: 1.38;
+  color: var(--navy-deep);
+  margin: 0;
+}
+
+.fresh-card-desc {
+  font-size: 0.86rem;
+  line-height: 1.48;
+  color: var(--text-muted);
+  margin: 0;
+}
+
+.fresh-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  padding-top: 0.65rem;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.fresh-read-pill {
+  border: 1px solid #BBD5F2;
+  background-color: #F0F6FE;
+  color: var(--navy-deep);
+  font-family: 'Oswald', sans-serif;
+  font-size: 0.8rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  padding: 0.42rem 0.85rem;
+  border-radius: 9px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+}
+
+.fresh-read-pill:hover,
+.fresh-read-pill.primary {
+  background: linear-gradient(135deg, var(--blue-accent) 0%, var(--blue-bright) 100%);
+  border-color: var(--blue-accent);
+  color: #FFFFFF;
+}
+
+.fresh-read-pill.primary:hover {
+  filter: brightness(1.06);
+}
+
+.fresh-stub-label {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+/* Тёмная тема для витрины «Свежие материалы» (строго без золота/жёлтого) */
+[data-theme="dark"] .fresh-card {
+  background-color: #0D213A;
+  border-color: #1E3E66;
+}
+
+[data-theme="dark"] .fresh-card.is-latest {
+  background: linear-gradient(160deg, #102A4C 0%, #0B1D34 100%);
+  border-color: #2B62A3;
+}
+
+[data-theme="dark"] .fresh-card:hover {
+  border-color: #38BDF8;
+  box-shadow: 0 12px 26px -12px rgba(2, 8, 18, 0.7);
+}
+
+[data-theme="dark"] .fresh-num-badge {
+  background-color: #133157;
+  border-color: #29558A;
+  color: #7DD3FC;
+}
+
+[data-theme="dark"] .fresh-rubric-label {
+  color: #9CB4D1;
+}
+
+[data-theme="dark"] .fresh-author-pill {
+  background-color: #102B4D;
+  border-color: #26558A;
+  color: #CBE3FC;
+}
+
+[data-theme="dark"] .fresh-author-pill:hover {
+  background-color: #163963;
+  border-color: #38BDF8;
+  color: #FFFFFF;
+}
+
+[data-theme="dark"] .fresh-card-title {
+  color: #F0F6FF;
+}
+
+[data-theme="dark"] .fresh-card-desc {
+  color: #B4CBE3;
+}
+
+[data-theme="dark"] .fresh-card-footer {
+  border-top-color: #1A365A;
+}
+
+[data-theme="dark"] .fresh-read-pill {
+  background-color: #133157;
+  border-color: #29558A;
+  color: #BAE6FD;
+}
+
+[data-theme="dark"] .fresh-read-pill:hover,
+[data-theme="dark"] .fresh-read-pill.primary {
+  background: linear-gradient(135deg, #0284C7 0%, #1D4ED8 100%);
+  border-color: #38BDF8;
+  color: #FFFFFF;
+}
+
+@media (max-width: 719px) {
+  .fresh-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.75rem;
+  }
+
+  .fresh-card {
+    padding: 0.92rem 1rem;
   }
 }
 
